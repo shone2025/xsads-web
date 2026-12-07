@@ -1,0 +1,37 @@
+#!/bin/bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 Bogdan Shapovalov and the Fury authors
+#
+# Docker Desktop, when the Mac does not have it: the image for this Mac's
+# processor from Docker, installed with Docker's own installer for the
+# person at the screen. Runs as root.
+#
+# --accept-license accepts the Docker Subscription Service Agreement, which the
+# package's welcome page states before anything is installed.
+#
+# A failure is logged and does not fail the install: the console says Docker
+# is missing and links to the download.
+
+set -u
+exec >>/var/log/fury-web-install.log 2>&1
+echo "== $(date) Docker Desktop"
+
+user="$(stat -f%Su /dev/console)"
+home="$(dscl . -read "/Users/$user" NFSHomeDirectory 2>/dev/null | awk '{print $2}')"
+if [ -d /Applications/Docker.app ] || { [ -n "$home" ] && [ -d "$home/Applications/Docker.app" ]; }; then
+  echo "already installed"
+  exit 0
+fi
+case "$user" in ""|root|loginwindow) echo "no one at the screen to install it for"; exit 0 ;; esac
+
+case "$(uname -m)" in arm64) arch=arm64 ;; *) arch=amd64 ;; esac
+tmp="$(mktemp -d)"
+mnt="$tmp/mnt"
+trap 'hdiutil detach "$mnt" -quiet 2>/dev/null; rm -rf "$tmp"' EXIT
+
+echo "downloading Docker Desktop for $arch"
+curl -fL --retry 3 -o "$tmp/Docker.dmg" "https://desktop.docker.com/mac/main/$arch/Docker.dmg" || { echo "download failed"; exit 0; }
+mkdir -p "$mnt"
+hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$tmp/Docker.dmg" || { echo "cannot mount the image"; exit 0; }
+"$mnt/Docker.app/Contents/MacOS/install" --accept-license --user="$user" || echo "Docker's installer failed"
+exit 0

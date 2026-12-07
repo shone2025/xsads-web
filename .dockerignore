@@ -1,0 +1,4 @@
+# Build contexts are the repository root (server/Dockerfile, web/*/Dockerfile).
+target
+.git
+**/node_modules

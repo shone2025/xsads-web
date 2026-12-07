@@ -1,0 +1,1771 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fury 网页环境控制台</title>
+<style>
+:root { --bg:#f5f6f8; --card:#fff; --line:#e3e6eb; --text:#1d2129; --sub:#6b7280; --blue:#2563eb; --green:#16a34a; --red:#dc2626; --amber:#d97706; --grey:#9ca3af; }
+* { box-sizing: border-box; }
+body { margin:0; font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; background:var(--bg); color:var(--text); }
+header { display:flex; align-items:center; gap:10px; padding:10px 20px; background:var(--card); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:5; flex-wrap:wrap; }
+header h1 { font-size:17px; margin:0 6px 0 0; white-space:nowrap; }
+.tabs { display:flex; gap:2px; background:#eef0f3; padding:3px; border-radius:8px; }
+.tabs button { border:0; background:transparent; padding:4px 14px; border-radius:6px; color:var(--sub); }
+.tabs button.on { background:#fff; color:var(--text); font-weight:600; box-shadow:0 1px 2px rgba(0,0,0,.08); }
+.chips { display:flex; gap:6px; flex-wrap:wrap; flex:1; min-width:200px; }
+.chip { font-size:12px; padding:2px 8px; border-radius:10px; background:#eef2f7; color:var(--sub); }
+.chip.ok { background:#e8f7ee; color:var(--green); } .chip.bad { background:#fdecec; color:var(--red); } .chip.warn { background:#fdf3e2; color:var(--amber); }
+main { padding:14px 20px 60px; }
+button { font:inherit; padding:5px 12px; border:1px solid var(--line); background:#fff; border-radius:6px; cursor:pointer; color:var(--text); }
+button:hover:not(:disabled) { border-color:#c3c9d3; background:#fafbfc; }
+button:disabled { opacity:.45; cursor:default; }
+button.primary { background:var(--blue); border-color:var(--blue); color:#fff; } button.primary:hover:not(:disabled) { background:#1d4ed8; }
+button.danger { color:var(--red); border-color:#f1c4c4; } button.small { padding:2px 8px; font-size:12px; }
+input[type=text], input[type=number], select, textarea { font:inherit; padding:5px 8px; border:1px solid var(--line); border-radius:6px; background:#fff; color:var(--text); }
+textarea { width:100%; resize:vertical; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:12.5px; }
+.toolbar { display:flex; gap:8px; align-items:center; margin-bottom:10px; flex-wrap:wrap; }
+.toolbar .grow, .spacer { flex:1; }
+.bulkbar { display:none; gap:6px; align-items:center; flex-wrap:wrap; padding:8px 10px; margin-bottom:10px; background:#eef4ff; border:1px solid #c9dafc; border-radius:8px; }
+.bulkbar.on { display:flex; } .bulkbar .sep { width:1px; height:20px; background:#c9dafc; margin:0 4px; }
+table { width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+th { font-size:12px; color:var(--sub); font-weight:600; background:#fafbfc; }
+tr.sel td { background:#f0f5ff; }
+td.actions { white-space:nowrap; } td.actions button { margin-right:4px; }
+.mono { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:12px; word-break:break-all; }
+.sub { color:var(--sub); font-size:12px; }
+a.name { color:var(--text); font-weight:600; text-decoration:none; } a.name:hover { color:var(--blue); }
+a.link { color:var(--blue); text-decoration:none; margin-right:6px; }
+.badge { display:inline-block; font-size:12px; padding:1px 8px; border-radius:10px; white-space:nowrap; }
+.b-running { background:#e8f7ee; color:var(--green); } .b-stopped { background:#f0f1f3; color:var(--sub); } .b-broken, .b-error { background:#fdecec; color:var(--red); } .b-busy { background:#e8effd; color:var(--blue); } .b-unknown { background:#f0f1f3; color:var(--grey); }
+.ok { color:var(--green); } .bad { color:var(--red); } .warn { color:var(--amber); }
+.tag { display:inline-block; font-size:11px; padding:0 6px; margin-left:4px; border-radius:4px; background:#eef2f7; color:var(--sub); }
+.gtag { display:inline-block; font-size:11px; padding:0 6px; margin-left:4px; border-radius:4px; background:#efe9fd; color:#6d28d9; }
+.empty { padding:40px; text-align:center; color:var(--sub); background:var(--card); border:1px dashed var(--line); border-radius:8px; }
+.group { margin-bottom:18px; }
+.group-head { display:flex; align-items:center; gap:8px; padding:6px 2px 8px; flex-wrap:wrap; }
+.group-head h3 { margin:0; font-size:15px; }
+.overlay { position:fixed; inset:0; background:rgba(15,23,42,.35); display:none; z-index:20; }
+.overlay.open { display:block; } .overlay.confirming { z-index:30; }
+.modal { position:fixed; left:50%; top:40px; transform:translateX(-50%); width:min(1000px,94vw); max-height:calc(100vh - 80px); overflow:auto; background:var(--card); border-radius:10px; padding:18px 20px; box-shadow:0 20px 50px rgba(0,0,0,.2); display:none; z-index:21; }
+.modal.open { display:block; } .modal h2 { margin:0 0 12px; font-size:16px; }
+.modal.mid { width:min(760px,94vw); }
+.modal.narrow { width:min(480px,94vw); top:18vh; z-index:31; }
+.modal.live { width:97vw; top:1.5vh; height:97vh; max-height:none; padding:8px 10px 10px; flex-direction:column; gap:6px; }
+.modal.live.open { display:flex; }
+#live-body { flex:1; min-height:0; background:#111; border-radius:6px; overflow:hidden; display:flex; align-items:center; justify-content:center; color:#ddd; }
+#live-body iframe { width:100%; height:100%; border:0; background:#111; }
+.drawer { position:fixed; right:0; top:0; bottom:0; width:min(620px,96vw); background:var(--card); border-left:1px solid var(--line); box-shadow:-10px 0 30px rgba(0,0,0,.08); overflow:auto; padding:16px 20px 40px; transform:translateX(105%); transition:transform .15s; z-index:21; }
+.drawer.open { transform:none; }
+.drawer h2 { margin:0; font-size:17px; } .drawer h3 { font-size:13px; margin:20px 0 8px; color:var(--sub); border-top:1px solid var(--line); padding-top:14px; }
+.kv { display:grid; grid-template-columns:110px 1fr; gap:4px 10px; font-size:13px; } .kv div:nth-child(odd) { color:var(--sub); }
+.row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:6px 0; }
+.row label { color:var(--sub); font-size:13px; }
+.grid2 { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:8px 14px; margin:10px 0; }
+.grid2 label, .field { display:flex; flex-direction:column; gap:3px; font-size:12px; color:var(--sub); }
+.checks { display:flex; flex-wrap:wrap; gap:6px 18px; margin:8px 0; font-size:13px; }
+.steps { list-style:none; padding:0; margin:6px 0; font-size:13px; } .steps li { padding:2px 0; }
+.acc { border:1px solid var(--line); border-radius:8px; padding:8px 10px; margin:8px 0; }
+.acc .top { display:flex; justify-content:space-between; gap:8px; }
+.acc .line { display:flex; gap:6px; align-items:center; margin:3px 0; font-size:13px; } .acc .line .k { width:56px; color:var(--sub); }
+.code { font:600 20px ui-monospace,Menlo,monospace; letter-spacing:2px; }
+#toasts { position:fixed; right:16px; bottom:16px; display:flex; flex-direction:column; gap:8px; z-index:40; max-width:min(480px,90vw); }
+.toast { background:#1f2937; color:#fff; padding:9px 12px; border-radius:8px; font-size:13px; box-shadow:0 8px 20px rgba(0,0,0,.2); }
+.toast.err { background:#991b1b; } .toast.warn { background:#92400e; } .toast.ok { background:#166534; }
+.locked { max-width:520px; margin:80px auto; background:var(--card); padding:24px; border-radius:10px; border:1px solid var(--line); }
+.hint { font-size:12px; color:var(--sub); margin:4px 0; }
+.imp-table td, .imp-table th { padding:5px 8px; font-size:12.5px; }
+.wall { display:grid; gap:10px; }
+.tile { background:var(--card); border:1px solid var(--line); border-radius:8px; overflow:hidden; display:flex; flex-direction:column; }
+.tile.sel { border-color:var(--blue); box-shadow:0 0 0 2px #c9dafc; }
+.tile-head { display:flex; align-items:center; gap:6px; padding:5px 8px; font-size:12.5px; border-bottom:1px solid var(--line); min-width:0; }
+.tile-head b { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.tile-head .sub { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.screen { position:relative; aspect-ratio:16/9; background:#1f2328; display:flex; align-items:center; justify-content:center; color:#9aa3ad; font-size:12px; cursor:pointer; }
+.screen img, .screen iframe { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; border:0; }
+.screen .stamp { position:absolute; right:6px; bottom:4px; font-size:11px; color:#cbd5e1; background:rgba(0,0,0,.45); padding:0 5px; border-radius:4px; }
+.tile-foot { display:flex; gap:4px; padding:5px 8px; flex-wrap:wrap; }
+.cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:10px; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px 14px; }
+.card h3 { margin:0 0 6px; font-size:15px; }
+.progress { max-height:300px; overflow:auto; margin-top:8px; }
+.setup { background:#fffaf0; border:1px solid #f1d9a8; border-radius:8px; padding:12px 14px; margin-bottom:12px; }
+.setup h3 { margin:0 0 6px; font-size:15px; }
+.setup p { margin:4px 0; }
+.setup .bar { height:8px; background:#eef2f7; border-radius:4px; overflow:hidden; margin:8px 0 4px; max-width:420px; }
+.setup .bar > div { height:100%; background:var(--green); transition:width .4s; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Fury 网页环境</h1>
+  <nav class="tabs" id="tabs">
+    <button data-act="view" data-v="envs" class="on">环境</button>
+    <button data-act="view" data-v="wall">监控墙</button>
+    <button data-act="view" data-v="proxies">代理池</button>
+    <button data-act="view" data-v="templates">模板</button>
+  </nav>
+  <div class="chips" id="chips"></div>
+  <button data-act="open-quick" class="primary">+ 新建环境</button>
+  <button data-act="open-gen">按模板批量生成</button>
+  <button data-act="open-import">批量导入</button>
+  <button data-act="refresh">刷新</button>
+</header>
+
+<main>
+<div id="setup" class="setup" hidden></div>
+<section id="view-envs">
+  <div class="toolbar">
+    <input type="text" id="search" placeholder="搜索名称、IP、国家、标签、备注" style="width:260px">
+    <select id="status-filter">
+      <option value="">全部状态</option><option value="running">运行中</option><option value="stopped">已停止</option><option value="broken">异常</option><option value="warn">检查有问题</option>
+    </select>
+    <select id="group-filter"></select>
+    <label class="sub"><input type="checkbox" id="grouped"> 按分组显示</label>
+    <span class="grow"></span>
+    <span class="sub" id="env-count"></span>
+  </div>
+  <div class="bulkbar" id="bulkbar">
+    <b id="sel-count"></b>
+    <button class="small" data-act="bulk" data-k="start">启动</button>
+    <button class="small" data-act="bulk" data-k="stop">停止</button>
+    <button class="small" data-act="bulk" data-k="restart">重启</button>
+    <button class="small" data-act="bulk" data-k="check">检查</button>
+    <span class="sep"></span>
+    <button class="small" data-act="bulk" data-k="open-url">打开网址</button>
+    <button class="small" data-act="bulk" data-k="wall">放到监控墙</button>
+    <span class="sep"></span>
+    <button class="small" data-act="bulk" data-k="group">设置分组</button>
+    <button class="small" data-act="bulk" data-k="tags">标签</button>
+    <button class="small" data-act="bulk" data-k="settings">启动网址 / 备注 / IP 锁</button>
+    <button class="small" data-act="bulk" data-k="assign">从代理池换代理</button>
+    <button class="small" data-act="bulk" data-k="export">导出 CSV</button>
+    <span class="sep"></span>
+    <button class="small danger" data-act="bulk" data-k="delete">删除</button>
+    <span class="spacer"></span>
+    <button class="small" data-act="clear-sel">取消选择</button>
+  </div>
+  <div id="table"></div>
+</section>
+
+<section id="view-wall" hidden>
+  <div class="toolbar">
+    <label class="sub">范围 <select id="wall-scope"></select></label>
+    <label class="sub">每行 <select id="wall-cols"><option>2</option><option selected>3</option><option>4</option><option>5</option><option>6</option></select></label>
+    <label class="sub">画面 <select id="wall-mode"><option value="shot">截图（省资源）</option><option value="live">实时（可直接操作）</option></select></label>
+    <label class="sub">截图刷新 <select id="wall-every"><option value="2">2 秒</option><option value="5" selected>5 秒</option><option value="10">10 秒</option><option value="30">30 秒</option><option value="0">暂停</option></select></label>
+    <span class="grow"></span>
+    <span class="sub" id="wall-count"></span>
+    <button data-act="wall-start-all">启动范围内已停止的</button>
+  </div>
+  <div class="hint" id="wall-hint"></div>
+  <div id="wall" class="wall"></div>
+</section>
+
+<section id="view-proxies" hidden>
+  <div class="toolbar">
+    <button class="primary" data-act="open-pool-import">导入代理</button>
+    <input type="text" id="pool-search" placeholder="搜索代理、备注、IP、国家" style="width:240px">
+    <select id="pool-filter">
+      <option value="">全部</option><option value="free">未分配</option><option value="used">已分配</option><option value="ok">检测通过</option><option value="bad">检测失败</option><option value="new">未检测</option>
+    </select>
+    <span class="grow"></span>
+    <span class="sub" id="pool-count"></span>
+    <button data-act="pool-check-sel">检测选中</button>
+    <button data-act="pool-check-new">检测全部未检测的</button>
+    <button class="danger" data-act="pool-del-sel">删除选中</button>
+  </div>
+  <div class="hint">代理池里的代理用于新建环境、按模板批量生成和批量换代理。「已分配」表示有环境正在用它（按环境自己的代理判断）。一个代理只分配给一个环境，环境之间才不会共用出口 IP。</div>
+  <div id="pool"></div>
+</section>
+
+<section id="view-templates" hidden>
+  <div class="toolbar">
+    <button class="primary" data-act="tpl-new">新建模板</button>
+    <span class="sub">模板保存一组新环境共用的设置：名称前缀、系统、Canvas、分组、标签、启动网址、IP 锁。</span>
+  </div>
+  <div id="templates" class="cards"></div>
+</section>
+</main>
+
+<div class="overlay" id="overlay" data-act="close-all"></div>
+<datalist id="groups-dl"></datalist>
+
+<section class="modal mid" id="quick">
+  <h2>新建环境</h2>
+  <div class="grid2">
+    <label>模板<select id="q-tpl"></select></label>
+    <label>代理来源<select id="q-src"><option value="paste">粘贴代理</option><option value="pool">从代理池选</option></select></label>
+  </div>
+  <div id="q-paste-box"><label class="field">代理<input type="text" id="q-proxy" placeholder="host:port:user:pass 或 socks5://user:pass@host:port"></label></div>
+  <div id="q-pool-box" hidden><label class="field">代理池中的代理<select id="q-pool"></select></label></div>
+  <div class="grid2">
+    <label>名称（可选，留空按前缀编号）<input type="text" id="q-name" placeholder="例如 shop-us-01"></label>
+    <label>名称前缀<input type="text" id="q-prefix" value="env"></label>
+    <label>系统<select id="q-os"><option value="windows">Windows</option><option value="macos">macOS</option><option value="linux">Linux</option></select></label>
+    <label>Canvas<select id="q-canvas"><option value="firefox">Firefox 自带噪声（默认）</option><option value="random">随机数据</option></select></label>
+    <label>分组<input type="text" id="q-group" list="groups-dl" placeholder="例如 美国店铺"></label>
+    <label>标签（逗号分隔）<input type="text" id="q-tags"></label>
+  </div>
+  <label class="sub">启动时打开的网址（每行一个，可选）</label>
+  <textarea id="q-urls" rows="2"></textarea>
+  <details><summary class="sub">附带一个账号记录（可选，只供复制，不会自动登录）</summary>
+    <div class="grid2">
+      <label>网站<input type="text" id="q-a-site"></label>
+      <label>账号<input type="text" id="q-a-user"></label>
+      <label>密码<input type="text" id="q-a-pass" autocomplete="off"></label>
+      <label>2FA 密钥<input type="text" id="q-a-totp" autocomplete="off"></label>
+    </div>
+  </details>
+  <div class="row">
+    <label><input type="checkbox" id="q-lock" checked> IP 锁</label>
+    <label><input type="checkbox" id="q-start" checked> 创建后立即启动</label>
+    <label><input type="checkbox" id="q-live" checked> 启动后打开画面</label>
+  </div>
+  <div class="row">
+    <button class="primary" data-act="q-run" id="q-run">创建</button>
+    <span class="sub" id="q-status"></span>
+    <span class="spacer"></span>
+    <button data-act="close-all">关闭</button>
+  </div>
+</section>
+
+<section class="modal mid" id="gen">
+  <h2>按模板批量生成</h2>
+  <div class="grid2">
+    <label>模板<select id="g-tpl"></select></label>
+    <label>数量<input type="number" id="g-count" value="5" min="1" max="200"></label>
+    <label>并发检查数<input type="number" id="g-conc" value="3" min="1" max="8"></label>
+  </div>
+  <div class="row">
+    <label><input type="checkbox" id="g-onlyok"> 只用检测通过的代理</label>
+    <label><input type="checkbox" id="g-next" checked> 代理检查失败时自动换下一个</label>
+    <label><input type="checkbox" id="g-start"> 创建后立即启动</label>
+  </div>
+  <div class="hint" id="g-avail"></div>
+  <div class="row">
+    <button class="primary" data-act="g-run" id="g-run">开始生成</button>
+    <span class="sub" id="g-status"></span>
+    <span class="spacer"></span>
+    <button data-act="close-all">关闭</button>
+  </div>
+  <div id="g-rows" class="progress"></div>
+</section>
+
+<section class="modal mid" id="tpl">
+  <h2 id="tpl-title">模板</h2>
+  <input type="hidden" id="t-id">
+  <div class="grid2">
+    <label>模板名称<input type="text" id="t-name" placeholder="例如 美国 Windows 店铺"></label>
+    <label>名称前缀<input type="text" id="t-prefix" value="env"></label>
+    <label>系统<select id="t-os"><option value="windows">Windows</option><option value="macos">macOS</option><option value="linux">Linux</option></select></label>
+    <label>Canvas<select id="t-canvas"><option value="firefox">Firefox 自带噪声（默认）</option><option value="random">随机数据</option></select></label>
+    <label>分组<input type="text" id="t-group" list="groups-dl"></label>
+    <label>标签（逗号分隔）<input type="text" id="t-tags"></label>
+  </div>
+  <label class="sub">启动时打开的网址（每行一个）</label>
+  <textarea id="t-urls" rows="2"></textarea>
+  <label class="sub">备注</label>
+  <textarea id="t-notes" rows="2"></textarea>
+  <div class="row"><label><input type="checkbox" id="t-lock" checked> IP 锁</label></div>
+  <div class="row"><button class="primary" data-act="tpl-save">保存模板</button><span class="spacer"></span><button data-act="close-all">关闭</button></div>
+</section>
+
+<section class="modal mid" id="pool-import">
+  <h2>导入代理到代理池</h2>
+  <div class="hint">每行一个代理，格式同批量导入。已经在池里的会跳过。导入后可以先批量检测，再用于新建环境。</div>
+  <textarea id="pi-text" rows="8" placeholder="1.2.3.4:8000:user:pass&#10;socks5://user:pass@5.6.7.8:1080"></textarea>
+  <div class="grid2">
+    <label>备注（可选）<input type="text" id="pi-label" placeholder="例如 供应商A 美国住宅"></label>
+    <label>标签（逗号分隔）<input type="text" id="pi-tags"></label>
+  </div>
+  <div class="row"><label><input type="checkbox" id="pi-check" checked> 导入后立即检测</label></div>
+  <div class="row"><button class="primary" data-act="pi-run">导入</button><span class="sub" id="pi-status"></span><span class="spacer"></span><button data-act="close-all">关闭</button></div>
+</section>
+
+<section class="modal" id="import">
+  <h2>批量导入环境</h2>
+  <div class="hint">每行一个环境。代理支持各种格式：<span class="mono">host:port:user:pass</span>、<span class="mono">user:pass@host:port</span>、<span class="mono">socks5://user:pass@host:port</span>、<span class="mono">http://host:port</span>，以 # 开头的行会被忽略。</div>
+  <div class="hint">可以在代理后面用 <span class="mono">----</span> 附上账号：<span class="mono">代理----账号----密码----2FA密钥</span>。账号加密保存在本机，只供复制粘贴，控制台不会自动登录。</div>
+  <textarea id="imp-text" rows="8" placeholder="1.2.3.4:8000:user:pass&#10;socks5://user:pass@5.6.7.8:1080----name@example.com----password----JBSWY3DPEHPK3PXP"></textarea>
+  <div class="grid2">
+    <label>名称前缀<input type="text" id="imp-prefix" value="env"></label>
+    <label>系统<select id="imp-os"><option value="windows">Windows</option><option value="macos">macOS</option><option value="linux">Linux</option></select></label>
+    <label>Canvas<select id="imp-canvas"><option value="firefox">Firefox 自带噪声（默认）</option><option value="random">随机数据</option></select></label>
+    <label>分组<input type="text" id="imp-group" list="groups-dl"></label>
+    <label>账号网站（可选）<input type="text" id="imp-site" placeholder="https://accounts.google.com"></label>
+    <label>账号标签（可选）<input type="text" id="imp-label" placeholder="例如 Gmail"></label>
+    <label>环境标签（逗号分隔）<input type="text" id="imp-tags" placeholder="例如 美国,店铺A"></label>
+    <label>并发检查数<input type="number" id="imp-conc" value="3" min="1" max="8"></label>
+  </div>
+  <label class="sub">启动时打开的网址（每行一个，可选）</label>
+  <textarea id="imp-urls" rows="2" placeholder="https://example.com"></textarea>
+  <div class="row">
+    <label><input type="checkbox" id="imp-check" checked> 创建前检查代理（不通的不创建）</label>
+    <label><input type="checkbox" id="imp-fix" checked> 自动识别 SOCKS5 / HTTP</label>
+    <label><input type="checkbox" id="imp-lock" checked> 启用 IP 锁</label>
+    <label><input type="checkbox" id="imp-skipdup" checked> 跳过重复代理</label>
+    <label><input type="checkbox" id="imp-start"> 创建后立即启动</label>
+  </div>
+  <div class="row">
+    <button data-act="imp-preview">预览</button>
+    <button data-act="imp-run" class="primary" id="imp-run" disabled>开始导入</button>
+    <span class="sub" id="imp-summary"></span>
+    <span class="spacer"></span>
+    <button data-act="close-all">关闭</button>
+  </div>
+  <div id="imp-rows"></div>
+</section>
+
+<section class="modal live" id="live">
+  <div class="row" style="margin:0">
+    <b id="live-title"></b><span class="sub" id="live-sub"></span>
+    <span class="spacer"></span>
+    <button class="small" data-act="live-prev" title="上一个">←</button>
+    <button class="small" data-act="live-next" title="下一个">→</button>
+    <button class="small" data-act="live-url">打开网址</button>
+    <button class="small" data-act="live-tab">新标签打开</button>
+    <button class="small" data-act="live-details">详情</button>
+    <button class="small" data-act="close-all">关闭</button>
+  </div>
+  <div id="live-body"></div>
+</section>
+
+<section class="modal narrow" id="ask">
+  <h2 id="ask-title"></h2>
+  <div id="ask-body"></div>
+  <div class="row" style="justify-content:flex-end;margin-top:14px">
+    <button data-act="ask-no">取消</button>
+    <button data-act="ask-yes" class="primary" id="ask-yes">确定</button>
+  </div>
+</section>
+
+<section class="modal narrow" id="confirm">
+  <h2 id="confirm-title"></h2>
+  <div id="confirm-body" style="white-space:pre-wrap"></div>
+  <div class="row" style="justify-content:flex-end;margin-top:16px">
+    <button data-act="confirm-no">取消</button>
+    <button data-act="confirm-yes" class="primary" id="confirm-yes">确定</button>
+  </div>
+</section>
+
+<aside class="drawer" id="drawer"></aside>
+<div id="toasts"></div>
+<script>
+'use strict';
+const TOKEN_KEY = 'fury-console-token';
+let token = localStorage.getItem(TOKEN_KEY) || '';
+{
+  const m = location.hash.match(/token=([0-9a-f]{16,})/);
+  if (m) { token = m[1]; localStorage.setItem(TOKEN_KEY, token); history.replaceState(null, '', location.pathname); }
+}
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const splitList = (s) => String(s || '').split(/[,，\n]/).map((x) => x.trim()).filter(Boolean);
+const lines = (s) => String(s || '').split('\n').map((x) => x.trim()).filter(Boolean);
+const state = {
+  view: 'envs', envs: [], system: null, selected: new Set(), busy: new Map(), drawer: null, accounts: [], shown: new Set(),
+  importRows: [], dockerError: null, proxies: [], poolSel: new Set(), templates: [], live: null, wallPick: null, totp: {},
+};
+
+const OS = { windows: 'Windows', macos: 'macOS', linux: 'Linux' };
+const STATUS = { running: '运行中', stopped: '已停止', broken: '异常', unknown: '未知', error: '读取失败' };
+const STEP = { parse: '解析', reach: '连通', tunnel: '隧道', exit: '出口' };
+const CODES = {
+  not_a_proxy: '不是能识别的代理格式', wg_config: 'WireGuard 配置无法解析', mihomo_node: 'Mihomo 节点无法解析',
+  refused: '端口拒绝连接：主机在线但该端口没有服务', timeout: '超时无响应：防火墙拦截或地址写错', no_such_host: '域名无法解析，请检查拼写',
+  unreachable: '无法到达代理', mihomo_start: 'Mihomo 启动失败', auth: '代理拒绝了用户名或密码',
+  connect_rejected: '代理拒绝打开连接：通常是套餐用尽、目标被封或端口受限', not_tls: '该地址不支持 TLS（https:// 代理其实是 http://）',
+  tls: '代理的 TLS 证书不受信任，未发送登录信息', tls_failed: '与代理的 TLS 握手失败', protocol: '协议不匹配：SOCKS5 和 HTTP 可能写反了',
+  checker_failed: '出口查询失败', proxy_is_local: '代理在本机或局域网上（通常是 VPN 客户端），出口就是它的出口',
+  datacenter_exit: '出口属于机房/云服务商网络，严格的网站会识别', vpn_active: '本机开着 VPN 隧道', no_timezone: '出口检查没有给出时区，将使用 UTC',
+  country_changed: '出口国家与创建时不同（语言保持不变）', ip_moved: '出口 IP 已变化（IP 锁已关闭）', ip_changed: '出口 IP 与 IP 锁锁定的不同',
+  proxy_failed: '代理检查未通过', busy: '该环境正在执行其他操作', origin: '请求被拒绝', unauthenticated: '控制台密钥无效',
+};
+const tr = (code, fallback) => CODES[code] || fallback || code || '';
+
+function showLocked() {
+  document.body.innerHTML = '<div class="locked"><h2>需要控制台地址</h2><p>请用 <span class="mono">fury-agent web console</span> 启动时打印的完整地址（带 <span class="mono">#token=…</span>）打开本页。</p><p class="sub">这个地址包含控制台的密钥，不要发给别人。</p></div>';
+}
+
+async function api(path, body) {
+  const opts = { method: body === undefined ? 'GET' : 'POST', headers: { Authorization: 'Bearer ' + token } };
+  if (body !== undefined) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
+  let r;
+  try { r = await fetch(path, opts); } catch (e) { throw new Error('连不上控制台，fury-agent web console 是否还在运行？'); }
+  if (r.status === 401) { showLocked(); throw new Error('控制台密钥无效'); }
+  let j;
+  try { j = await r.json(); } catch (e) { throw new Error('控制台返回了无法解析的内容（' + r.status + '）'); }
+  if (!j.ok) { const e = new Error(j.message || '失败'); e.code = j.code; throw e; }
+  return j.data;
+}
+
+async function apiBlob(path, body) {
+  let r;
+  try {
+    r = await fetch(path, { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  } catch (e) { throw new Error('连不上控制台'); }
+  if (r.status === 401) { showLocked(); throw new Error('控制台密钥无效'); }
+  if (!r.ok) { let m = '失败（' + r.status + '）'; try { m = (await r.json()).message || m; } catch (e) { /* not json */ } throw new Error(m); }
+  return r.blob();
+}
+
+function errText(e) {
+  if (e && e.code && CODES[e.code] && e.code !== 'failed') return CODES[e.code] + '：' + e.message;
+  return (e && e.message) || String(e);
+}
+
+function toast(msg, kind = '', ms = 5000) {
+  const t = document.createElement('div');
+  t.className = 'toast ' + kind;
+  t.textContent = msg;
+  $('#toasts').appendChild(t);
+  setTimeout(() => t.remove(), kind === 'err' ? Math.max(ms, 9000) : ms);
+}
+const toasted = new Set();
+function toastOnce(key, msg) { if (toasted.has(key)) return; toasted.add(key); toast(msg, 'err'); }
+
+async function copy(text, what) {
+  try { await navigator.clipboard.writeText(text); }
+  catch (e) {
+    const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select();
+    document.execCommand('copy'); ta.remove();
+  }
+  toast((what || '内容') + '已复制', 'ok', 2000);
+}
+
+function ago(iso) {
+  if (!iso) return '';
+  const s = (Date.now() - Date.parse(iso)) / 1000;
+  if (!isFinite(s)) return '';
+  if (s < 60) return '刚刚';
+  if (s < 3600) return Math.floor(s / 60) + ' 分钟前';
+  if (s < 86400) return Math.floor(s / 3600) + ' 小时前';
+  return Math.floor(s / 86400) + ' 天前';
+}
+
+/** Run `job` over `items`, `conc` at a time. */
+async function pool(items, conc, job) {
+  let i = 0;
+  const worker = async () => { while (i < items.length) { const it = items[i++]; await job(it); } };
+  await Promise.all(Array.from({ length: Math.min(conc, items.length) }, worker));
+}
+
+// ---------- layers ----------
+const LAYERS = ['import', 'quick', 'gen', 'tpl', 'pool-import', 'live', 'drawer'];
+const isOpen = (id) => $('#' + id).classList.contains('open');
+function syncOverlay() {
+  const top = isOpen('confirm') || isOpen('ask');
+  $('#overlay').classList.toggle('open', top || LAYERS.some(isOpen));
+  $('#overlay').classList.toggle('confirming', top);
+}
+function openLayer(id) { $('#' + id).classList.add('open'); syncOverlay(); }
+function closeLayer(id) {
+  $('#' + id).classList.remove('open');
+  if (id === 'live') { $('#live-body').innerHTML = ''; state.live = null; }
+  if (id === 'drawer') state.drawer = null;
+  syncOverlay();
+}
+function closeAll() {
+  if (isOpen('confirm')) { closeConfirm(false); return; }
+  if (isOpen('ask')) { closeAsk(false); return; }
+  for (const id of LAYERS) if (isOpen(id)) closeLayer(id);
+}
+
+let confirmResolve = null;
+function confirmBox(title, body, yes = '确定', danger = false) {
+  $('#confirm-title').textContent = title;
+  $('#confirm-body').textContent = body;
+  const b = $('#confirm-yes'); b.textContent = yes; b.className = danger ? 'danger' : 'primary';
+  $('#confirm').classList.add('open'); syncOverlay();
+  return new Promise((res) => { confirmResolve = res; });
+}
+function closeConfirm(v) {
+  $('#confirm').classList.remove('open'); syncOverlay();
+  if (confirmResolve) { const r = confirmResolve; confirmResolve = null; r(v); }
+}
+
+/** A small form: `html` holds inputs with data-k; resolves to their values, or null. */
+let askResolve = null;
+function askForm(title, html, yes = '确定') {
+  $('#ask-title').textContent = title;
+  $('#ask-body').innerHTML = html;
+  $('#ask-yes').textContent = yes;
+  $('#ask').classList.add('open'); syncOverlay();
+  const first = $('#ask-body [data-k]'); if (first) first.focus();
+  return new Promise((res) => { askResolve = res; });
+}
+function closeAsk(ok) {
+  let v = null;
+  if (ok) { v = {}; for (const el of $$('#ask-body [data-k]')) v[el.dataset.k] = el.type === 'checkbox' ? el.checked : el.value; }
+  $('#ask').classList.remove('open'); syncOverlay();
+  if (askResolve) { const r = askResolve; askResolve = null; r(v); }
+}
+
+// ---------- system & list ----------
+async function loadSystem() {
+  try { state.system = await api('/api/system'); } catch (e) { state.system = { error: errText(e) }; }
+  renderChips();
+  loadSetup();
+}
+
+// ---------- setup: Docker and the images ----------
+// The first open after installing: Docker Desktop is started and the images
+// are downloaded without being asked, once per page load; after that the
+// buttons are there to try again.
+const setup = { data: null, timer: null, autoDocker: false, autoPull: false, wasReady: null, dockerAsked: 0 };
+
+async function loadSetup() {
+  let d;
+  try { d = await api('/api/setup'); } catch (e) { return; }
+  setup.data = d;
+  if (setup.wasReady === false && d.ready) { toast('环境准备完成，可以新建和启动环境了', 'ok'); loadSystem(); refresh(); }
+  setup.wasReady = d.ready;
+  const dk = d.docker || {};
+  if (!dk.running && dk.can_start && !setup.autoDocker) { setup.autoDocker = true; startDocker(true); }
+  const pull = d.pull || {};
+  if (dk.running && !d.ready && !pull.running && !pull.error && !setup.autoPull) { setup.autoPull = true; startPull(false, true); return; }
+  renderSetup();
+  const waiting = (!dk.running && setup.dockerAsked && Date.now() - setup.dockerAsked < 240000) || pull.running;
+  clearTimeout(setup.timer);
+  if (!d.ready) setup.timer = setTimeout(loadSetup, waiting ? 2000 : 15000);
+}
+
+async function startDocker(quiet) {
+  setup.dockerAsked = Date.now();
+  try { await api('/api/setup/start-docker', {}); if (!quiet) toast('正在启动 Docker Desktop，首次启动可能需要一两分钟', '', 4000); }
+  catch (e) { if (!quiet) toast('启动 Docker 失败：' + errText(e), 'err'); }
+  setTimeout(loadSetup, 2000);
+}
+
+async function startPull(all, quiet) {
+  try { await api('/api/setup/pull', { all: !!all }); }
+  catch (e) { if (!quiet) toast('下载镜像失败：' + errText(e), 'err'); }
+  setTimeout(loadSetup, 800);
+}
+
+function renderSetup() {
+  const box = $('#setup');
+  const d = setup.data;
+  if (!d || d.ready) { box.hidden = true; box.innerHTML = ''; return; }
+  const dk = d.docker || {};
+  const pull = d.pull || {};
+  let html = '<h3>首次使用：准备运行环境</h3>';
+  if (!dk.installed) {
+    html += `<p>这台电脑还没有安装 Docker Desktop，环境需要它才能运行。</p><p><a href="${esc(dk.download_url)}" target="_blank" rel="noopener">下载 Docker Desktop</a>，安装后打开一次并同意它的条款，再点 <button data-act="setup-recheck">重新检测</button></p>`;
+  } else if (!dk.running) {
+    const starting = setup.dockerAsked && Date.now() - setup.dockerAsked < 240000;
+    html += starting
+      ? '<p>正在等待 Docker Desktop 启动……首次启动时它会弹出窗口要求同意条款，请在弹窗里点同意。</p>'
+      : '<p>Docker Desktop 没有在运行。</p>';
+    html += `<p>${dk.can_start ? '<button data-act="setup-docker" class="primary">启动 Docker</button> ' : ''}<button data-act="setup-recheck">重新检测</button></p>`;
+    if (dk.error && !starting) html += `<p class="sub mono">${esc(dk.error)}</p>`;
+  } else {
+    const need = (d.images || []).filter((i) => !i.present || i.outdated);
+    if (pull.running) {
+      const pct = pull.layers ? Math.round(100 * pull.layers_done / pull.layers) : 0;
+      html += `<p>正在下载镜像 <span class="mono">${esc(pull.image || '')}</span>：${pull.layers_done}/${pull.layers} 层</p>
+        <div class="bar"><div style="width:${pct}%"></div></div>
+        <p class="sub">浏览器镜像约 3 GB，首次下载按网速需要几分钟到几十分钟；大的一层下载时进度会停一阵。可以关掉本页，下载在后台继续。</p>`;
+    } else {
+      html += `<p>需要下载 ${need.length} 个镜像：${need.map((i) => `<span class="mono">${esc(i.image)}</span>${i.outdated ? '（新版本 ' + esc(d.version) + '）' : ''}`).join('、')}</p>`;
+      if (pull.error) html += `<p class="bad">上次下载失败：${esc(pull.error)}</p>`;
+      html += `<p><button data-act="setup-pull" class="primary">${pull.error ? '重新下载' : '下载镜像'}</button> <span class="sub">来源 ${esc(d.registry)}，版本 ${esc(d.version)}</span></p>`;
+    }
+  }
+  box.innerHTML = html;
+  box.hidden = false;
+}
+
+function renderChips() {
+  const s = state.system || {};
+  const chips = [];
+  if (s.error) chips.push(['bad', s.error]);
+  else {
+    chips.push(s.docker ? ['ok', 'Docker ' + s.docker] : ['bad', 'Docker 不可用：' + (s.docker_error || '')]);
+    for (const i of s.images || []) if (!i.present) chips.push(['bad', '缺少镜像 ' + i.image]);
+    if (!s.sealed) chips.push(['warn', '账号未加密（本机没有系统钥匙串）']);
+  }
+  const running = state.envs.filter((e) => e.status === 'running').length;
+  chips.push(['', `环境 ${state.envs.length} · 运行中 ${running}`]);
+  $('#chips').innerHTML = chips.map(([k, t]) => `<span class="chip ${k}">${esc(t)}</span>`).join('');
+}
+
+function groups() {
+  const g = new Set();
+  for (const e of state.envs) if (e.group) g.add(e.group);
+  for (const t of state.templates) if (t.group) g.add(t.group);
+  return [...g].sort((a, b) => a.localeCompare(b, 'zh'));
+}
+
+function renderGroupControls() {
+  const gs = groups();
+  const cur = $('#group-filter').value;
+  $('#group-filter').innerHTML = `<option value="">全部分组</option><option value="__none">未分组</option>` + gs.map((g) => `<option value="${esc(g)}">${esc(g)}</option>`).join('');
+  $('#group-filter').value = [...$('#group-filter').options].some((o) => o.value === cur) ? cur : '';
+  $('#groups-dl').innerHTML = gs.map((g) => `<option value="${esc(g)}"></option>`).join('');
+  const scope = $('#wall-scope').value || 'running';
+  const sel = state.wallPick ? `<option value="picked">指定的 ${state.wallPick.length} 个</option>` : '';
+  $('#wall-scope').innerHTML = `<option value="running">全部运行中的</option><option value="filter">环境页当前筛选</option><option value="selected">已勾选的</option>${sel}` + gs.map((g) => `<option value="g:${esc(g)}">分组：${esc(g)}</option>`).join('');
+  $('#wall-scope').value = [...$('#wall-scope').options].some((o) => o.value === scope) ? scope : 'running';
+}
+
+async function refresh() {
+  try {
+    const r = await api('/api/envs');
+    state.envs = r.envs || [];
+    state.dockerError = r.docker_error;
+    const names = new Set(state.envs.map((e) => e.name));
+    for (const n of [...state.selected]) if (!names.has(n)) state.selected.delete(n);
+  } catch (e) { toast('刷新失败：' + errText(e), 'err'); }
+  renderGroupControls(); renderChips(); renderTable();
+  if (state.view === 'wall') renderWall();
+  if (state.drawer) renderDrawer();
+  if (state.live) renderLiveHead();
+}
+
+function hasWarn(e) { const c = e.last_check; return c && (!c.ok || (c.warnings || []).length > 0); }
+const envOf = (name) => state.envs.find((e) => e.name === name);
+const can = (e, f) => !!e && e.status === 'running' && (e.features || []).includes(f);
+
+function visible() {
+  const q = $('#search').value.trim().toLowerCase();
+  const f = $('#status-filter').value;
+  const g = $('#group-filter').value;
+  return state.envs.filter((e) => {
+    if (f === 'warn' ? !hasWarn(e) : f && e.status !== f) return false;
+    if (g === '__none' ? e.group : g && e.group !== g) return false;
+    if (!q) return true;
+    return [e.name, e.group, e.exit_ip, e.country, e.timezone, e.proxy, e.notes, ...(e.tags || [])].some((v) => String(v || '').toLowerCase().includes(q));
+  });
+}
+
+function statusBadge(e) {
+  const b = state.busy.get(e.name);
+  if (b) return `<span class="badge b-busy">${esc(b)}…</span>`;
+  return `<span class="badge b-${esc(e.status)}">${esc(STATUS[e.status] || e.status)}</span>` + (e.started_before ? '' : '<div class="sub">未启动过</div>');
+}
+
+function checkCell(c) {
+  if (!c) return '<span class="sub">未检查</span>';
+  const w = (c.warnings || []).length;
+  const head = c.ok ? `<span class="ok">✓ 通过</span>` : `<span class="bad">✗ ${esc(tr(c.error_code, '失败'))}</span>`;
+  return head + (w ? ` <span class="warn" title="${esc((c.warnings || []).map((x) => tr(x.code, x.message)).join('\n'))}">⚠ ${w}</span>` : '') +
+    `<div class="sub">${esc(ago(c.at))}${c.org ? ' · ' + esc(c.org) : ''}</div>`;
+}
+
+function envRow(e) {
+  const busy = state.busy.has(e.name);
+  const running = e.status === 'running';
+  const exit = e.exit_ip ? `<span class="mono">${esc(e.exit_ip)}</span> ${esc(e.country || '')}<div class="sub">${esc(e.timezone || '')}</div>` : '<span class="sub">—</span>';
+  const lock = e.ip_lock ? `<div class="sub" title="IP 锁">🔒 ${esc(e.locked_ip || '下次启动时锁定')}</div>` : '<div class="sub">IP 锁关闭</div>';
+  const tags = (e.group ? `<span class="gtag">${esc(e.group)}</span>` : '') + (e.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('');
+  return `<tr data-name="${esc(e.name)}" class="${state.selected.has(e.name) ? 'sel' : ''}">
+    <td><input type="checkbox" data-act="select" ${state.selected.has(e.name) ? 'checked' : ''}></td>
+    <td><a href="#" class="name" data-act="details">${esc(e.name)}</a>${tags}<div class="sub">${esc(OS[e.os] || e.os || '?')} · ${esc(e.locale || '语言待定')}${e.accounts ? ' · 账号 ' + e.accounts : ''}</div></td>
+    <td>${statusBadge(e)}</td>
+    <td>${exit}</td>
+    <td><span class="mono">${esc(e.proxy)}</span>${lock}</td>
+    <td>${checkCell(e.last_check)}</td>
+    <td class="actions">
+      <button class="small primary" data-act="live" ${running && !busy ? '' : 'disabled'}>画面</button>
+      <button class="small" data-act="open" ${running && !busy ? '' : 'disabled'} title="在新标签页打开">↗</button>
+      ${running ? `<button class="small" data-act="stop" ${busy ? 'disabled' : ''}>停止</button>` : `<button class="small" data-act="start" ${busy ? 'disabled' : ''}>启动</button>`}
+      <button class="small" data-act="check" ${busy ? 'disabled' : ''}>检查</button>
+      <button class="small" data-act="details">详情</button>
+    </td></tr>`;
+}
+
+function envTable(list) {
+  const all = list.length && list.every((e) => state.selected.has(e.name));
+  return `<table><thead><tr><th style="width:28px"><input type="checkbox" data-act="select-list" data-names="${esc(list.map((e) => e.name).join(','))}" ${all ? 'checked' : ''}></th>
+    <th>名称</th><th>状态</th><th>出口</th><th>代理 / IP 锁</th><th>上次检查</th><th>操作</th></tr></thead><tbody>${list.map(envRow).join('')}</tbody></table>`;
+}
+
+function renderTable() {
+  const list = visible();
+  $('#env-count').textContent = list.length === state.envs.length ? `${list.length} 个环境` : `显示 ${list.length} / ${state.envs.length}`;
+  $('#sel-count').textContent = `已选 ${state.selected.size} 个`;
+  $('#bulkbar').classList.toggle('on', state.selected.size > 0);
+  if (state.dockerError) toastOnce('docker', 'Docker 状态读取失败：' + state.dockerError);
+  if (!state.envs.length) {
+    $('#table').innerHTML = '<div class="empty">还没有环境。点右上角「+ 新建环境」，或用「批量导入」粘贴代理列表。</div>';
+    return;
+  }
+  if (!list.length) { $('#table').innerHTML = '<div class="empty">没有符合筛选条件的环境。</div>'; return; }
+  if (!$('#grouped').checked) { $('#table').innerHTML = envTable(list); return; }
+  const by = new Map();
+  for (const e of list) { const g = e.group || ''; if (!by.has(g)) by.set(g, []); by.get(g).push(e); }
+  const keys = [...by.keys()].sort((a, b) => (a === '') - (b === '') || a.localeCompare(b, 'zh'));
+  $('#table').innerHTML = keys.map((g) => {
+    const l = by.get(g);
+    const running = l.filter((e) => e.status === 'running').length;
+    const names = esc(l.map((e) => e.name).join(','));
+    return `<div class="group"><div class="group-head"><h3>${g ? esc(g) : '未分组'}</h3><span class="sub">${l.length} 个，运行中 ${running}</span>
+      <button class="small" data-act="group-op" data-k="select" data-names="${names}">选中本组</button>
+      <button class="small" data-act="group-op" data-k="start" data-names="${names}">启动本组</button>
+      <button class="small" data-act="group-op" data-k="stop" data-names="${names}">停止本组</button>
+      <button class="small" data-act="group-op" data-k="check" data-names="${names}">检查本组</button>
+      <button class="small" data-act="group-op" data-k="wall" data-names="${names}" data-group="${esc(g)}">监控墙</button>
+      </div>${envTable(l)}</div>`;
+  }).join('');
+}
+
+function setBusy(name, label) { state.busy.set(name, label); renderTable(); if (state.drawer === name) renderDrawer(); }
+function clearBusy(name) { state.busy.delete(name); }
+
+// ---------- single-environment operations ----------
+async function startEnv(name, accept = false) {
+  setBusy(name, '启动中');
+  try {
+    const s = await api('/api/envs/start', { name, accept_new_ip: accept });
+    toast(`${name} 已启动：${s.exit_ip || '?'} ${s.country || ''} ${s.timezone}`, 'ok');
+    for (const w of s.warnings || []) toast(`${name}：${tr(w.code, w.message)}`, 'warn', 8000);
+    return true;
+  } catch (e) {
+    if (e.code === 'ip_changed' && !accept) {
+      clearBusy(name); renderTable();
+      const ok = await confirmBox('出口 IP 变了', `${name} 的代理现在的出口与 IP 锁锁定的不同：\n\n${e.message}\n\n如果是你主动换了代理或者确认这个变化没问题，可以接受新 IP 并启动，之后锁定新的 IP。`, '接受新 IP 并启动');
+      if (ok) return startEnv(name, true);
+    } else toast(`${name} 启动失败：${errText(e)}`, 'err');
+    return false;
+  } finally { clearBusy(name); await refresh(); }
+}
+
+async function stopEnv(name) {
+  setBusy(name, '停止中');
+  try { await api('/api/envs/stop', { name }); toast(`${name} 已停止`, 'ok', 2500); }
+  catch (e) { toast(`${name} 停止失败：${errText(e)}`, 'err'); }
+  finally { clearBusy(name); await refresh(); }
+}
+
+async function checkEnv(name, quiet = false) {
+  setBusy(name, '检查中');
+  try {
+    const r = await api('/api/envs/check', { name });
+    if (state.drawer === name) state.lastSteps = r.steps;
+    if (!quiet) {
+      const c = r.record;
+      if (c.ok) toast(`${name} 检查通过：${c.ip} ${c.country || ''} ${c.timezone || ''}`, 'ok');
+      else toast(`${name} 检查未通过：${tr(c.error_code)} ${c.error || ''}`, 'err');
+      for (const w of c.warnings || []) toast(`${name}：${tr(w.code, w.message)}`, 'warn', 8000);
+    }
+    return r;
+  } catch (e) { toast(`${name} 检查失败：${errText(e)}`, 'err'); }
+  finally { clearBusy(name); await refresh(); }
+}
+
+/** The desktop's address with its ticket, on the host this page was opened on. */
+async function viewUrl(name) {
+  let v = await api('/api/envs/view', { name });
+  for (let i = 0; !v.ready && i < 30; i++) {
+    await new Promise((r) => setTimeout(r, 1000));
+    v = await api('/api/envs/view', { name });
+  }
+  if (!v.ready) throw new Error(`${name} 的桌面还没有响应，稍后再试`);
+  return `http://${location.hostname}:${v.port}${v.path}`;
+}
+
+async function openEnv(name) {
+  const env = envOf(name);
+  if (!env || !env.url) return;
+  // Opened before the request so the browser does not treat it as a popup.
+  const w = window.open('about:blank', '_blank');
+  try {
+    if (can(env, 'view')) {
+      const u = await viewUrl(name);
+      if (w) { w.opener = null; w.location.href = u; }
+      return;
+    }
+    const p = await api('/api/envs/password', { name });
+    await copy(p.password, `${name} 的桌面密码`);
+    const u = new URL(env.url);
+    u.username = p.user; u.password = p.password;
+    if (w) { w.opener = null; w.location.href = u.href; }
+    toast('如果浏览器仍要求登录：用户名 fury，密码已复制，直接粘贴即可', '', 7000);
+  } catch (e) { if (w) w.close(); toast('打开失败：' + errText(e), 'err'); }
+}
+
+async function openUrls(names, urls) {
+  const targets = names.map(envOf).filter((e) => e && e.status === 'running');
+  const old = targets.filter((e) => !can(e, 'open'));
+  const ok = targets.filter((e) => can(e, 'open'));
+  if (old.length) toast(`${old.map((e) => e.name).join('、')} 是用旧镜像启动的，重启后才能从控制台打开网址`, 'warn', 8000);
+  if (targets.length < names.length) toast(`${names.length - targets.length} 个环境没在运行，已跳过`, 'warn', 5000);
+  let done = 0;
+  await pool(ok, 4, async (e) => {
+    try { await api('/api/envs/open-url', { name: e.name, urls }); done++; } catch (err) { toast(`${e.name}：${errText(err)}`, 'err'); }
+  });
+  if (ok.length) toast(`已在 ${done} 个环境里打开 ${urls.length} 个网址`, done === ok.length ? 'ok' : 'warn');
+}
+
+async function askUrls(names) {
+  const v = await askForm(`在 ${names.length} 个环境中打开网址`, `<div class="hint">每行一个网址，在每个环境的浏览器里各开一个新标签页。只对运行中的环境有效。</div><textarea data-k="urls" rows="4" placeholder="https://example.com"></textarea>`, '打开');
+  if (!v) return;
+  const urls = lines(v.urls);
+  if (!urls.length) { toast('没有网址', 'warn', 2500); return; }
+  await openUrls(names, urls);
+}
+
+// ---------- batch operations ----------
+async function runOn(names, kind) {
+  const job = {
+    start: (n) => startEnv(n),
+    restart: (n) => startEnv(n),
+    stop: (n) => stopEnv(n),
+    check: (n) => checkEnv(n, true),
+  }[kind];
+  const conc = kind === 'check' || kind === 'stop' ? 4 : 2;
+  await pool(names, conc, job);
+  if (kind === 'check') {
+    const bad = names.filter((n) => { const e = envOf(n); return e && e.last_check && !e.last_check.ok; });
+    toast(`检查完成：${names.length - bad.length} 个通过` + (bad.length ? `，${bad.length} 个未通过（${bad.join('、')}）` : ''), bad.length ? 'warn' : 'ok', 8000);
+  }
+}
+
+async function bulkUpdate(names, body, what) {
+  try {
+    const r = await api('/api/envs/bulk-update', { names, ...body });
+    for (const f of r.failed) toast(`${f.name}：${f.error}`, 'err');
+    toast(`${what}：${r.done.length} 个已更新` + (r.failed.length ? `，${r.failed.length} 个失败` : ''), r.failed.length ? 'warn' : 'ok');
+  } catch (e) { toast(what + '失败：' + errText(e), 'err'); }
+  await refresh();
+}
+
+function exportCsv(list) {
+  const cols = [['name', '名称'], ['group', '分组'], ['tags', '标签'], ['status', '状态'], ['os', '系统'], ['locale', '语言'], ['exit_ip', '出口 IP'], ['country', '国家'], ['timezone', '时区'], ['proxy', '代理（不含密码）'], ['url', '桌面地址'], ['ip_lock', 'IP 锁'], ['locked_ip', '锁定的 IP'], ['accounts', '账号数'], ['notes', '备注'], ['created_at', '创建时间']];
+  const cell = (v) => {
+    let s = Array.isArray(v) ? v.join(';') : v === true ? '是' : v === false ? '否' : String(v ?? '');
+    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; // spreadsheets would run it as a formula
+    return '"' + s.replace(/"/g, '""') + '"';
+  };
+  const shown = (e, k) => (k === 'status' ? STATUS[e.status] || e.status : k === 'os' ? OS[e.os] || e.os : e[k]);
+  const body = [cols.map((c) => cell(c[1])).join(','), ...list.map((e) => cols.map((c) => cell(shown(e, c[0]))).join(','))].join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['\ufeff' + body], { type: 'text/csv;charset=utf-8' }));
+  a.download = `fury-envs-${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  toast(`已导出 ${list.length} 个环境（不含任何密码）`, 'ok');
+}
+
+/** Free pool proxies, best first: passed checks, then unchecked. */
+function freeProxies(onlyOk) {
+  const free = state.proxies.filter((p) => !p.assigned.length);
+  const ok = free.filter((p) => p.last_check && p.last_check.ok);
+  const fresh = free.filter((p) => !p.last_check);
+  return onlyOk ? ok : [...ok, ...fresh];
+}
+
+async function assignProxies(names) {
+  await loadProxies();
+  const html = `<div class="hint">给选中的 ${names.length} 个环境各分配一个代理池里未分配的代理。每个代理先检查，不通就换下一个。新代理在下次启动时生效，IP 锁会锁定新的出口。</div>
+    <div class="row"><label><input type="checkbox" data-k="onlyok"> 只用检测通过的代理</label></div>
+    <div class="row"><label><input type="checkbox" data-k="restart" checked> 完成后重启正在运行的环境</label></div>
+    <div class="hint">当前可用：检测通过 ${freeProxies(true).length} 个，未检测 ${freeProxies(false).length - freeProxies(true).length} 个。</div>`;
+  const v = await askForm('从代理池换代理', html, '开始');
+  if (!v) return;
+  const queue = freeProxies(v.onlyok).map((p) => p.id);
+  if (!queue.length) { toast('代理池里没有可用的未分配代理，先到「代理池」导入', 'warn'); return; }
+  const changed = [];
+  for (const name of names) {
+    let done = false;
+    while (!done && queue.length) {
+      const id = queue.shift();
+      setBusy(name, '换代理中');
+      try { await api('/api/envs/update', { name, proxy_id: id, check: true }); changed.push(name); done = true; }
+      catch (e) {
+        if (e.code !== 'proxy_failed') { toast(`${name}：${errText(e)}`, 'err'); queue.unshift(id); break; }
+      } finally { clearBusy(name); }
+    }
+    if (!done && !queue.length) { toast(`代理用完了，${name} 及之后的环境没有换`, 'warn', 8000); break; }
+  }
+  await loadProxies(); await refresh();
+  toast(`${changed.length} 个环境换了新代理`, changed.length === names.length ? 'ok' : 'warn');
+  if (v.restart) {
+    const running = changed.filter((n) => (envOf(n) || {}).status === 'running');
+    if (running.length) await runOn(running, 'restart');
+  }
+}
+
+async function bulk(kind, names = [...state.selected]) {
+  if (!names.length) { toast('先勾选环境', 'warn', 2500); return; }
+  const n = names.length;
+  switch (kind) {
+    case 'start': return runOn(names.filter((x) => (envOf(x) || {}).status !== 'running'), 'start');
+    case 'stop': return runOn(names.filter((x) => (envOf(x) || {}).status !== 'stopped'), 'stop');
+    case 'check': return runOn(names, 'check');
+    case 'restart': {
+      if (!(await confirmBox('重启环境', `重启 ${n} 个环境：浏览器会关闭再打开（标签页会恢复），重启前会重新检查代理和 IP 锁。`, '重启'))) return;
+      return runOn(names, 'restart');
+    }
+    case 'open-url': return askUrls(names);
+    case 'wall': state.wallPick = names; renderGroupControls(); $('#wall-scope').value = 'picked'; return setView('wall');
+    case 'group': {
+      const v = await askForm(`设置 ${n} 个环境的分组`, `<label class="field">分组（留空表示移出分组）<input type="text" data-k="group" list="groups-dl"></label>`, '保存');
+      if (v) await bulkUpdate(names, { group: v.group }, '设置分组');
+      return;
+    }
+    case 'tags': {
+      const v = await askForm(`修改 ${n} 个环境的标签`, `<label class="field">添加标签（逗号分隔）<input type="text" data-k="add"></label><label class="field" style="margin-top:8px">移除标签（逗号分隔）<input type="text" data-k="remove"></label>`, '保存');
+      if (v) await bulkUpdate(names, { add_tags: splitList(v.add), remove_tags: splitList(v.remove) }, '修改标签');
+      return;
+    }
+    case 'settings': {
+      const v = await askForm(`修改 ${n} 个环境的设置`, `<div class="hint">只修改勾选了的项，下次启动生效。</div>
+        <div class="row"><label><input type="checkbox" data-k="set_urls"> 启动网址（每行一个，留空表示不打开）</label></div><textarea data-k="urls" rows="2"></textarea>
+        <div class="row"><label><input type="checkbox" data-k="set_notes"> 备注</label></div><textarea data-k="notes" rows="2"></textarea>
+        <div class="row"><label><input type="checkbox" data-k="set_lock"> IP 锁</label><select data-k="lock"><option value="on">开启</option><option value="off">关闭（适合轮换代理）</option></select></div>`, '保存');
+      if (!v) return;
+      const body = {};
+      if (v.set_urls) body.start_urls = lines(v.urls);
+      if (v.set_notes) body.notes = v.notes;
+      if (v.set_lock) body.ip_lock = v.lock === 'on';
+      if (!Object.keys(body).length) { toast('没有勾选要修改的项', 'warn', 2500); return; }
+      await bulkUpdate(names, body, '修改设置');
+      return;
+    }
+    case 'assign': return assignProxies(names);
+    case 'export': return exportCsv(names.map(envOf).filter(Boolean));
+    case 'delete': {
+      const ok = await confirmBox('删除环境', `将删除 ${n} 个环境：\n${names.join('、')}\n\n容器、浏览器资料、Cookie、指纹和账号都会删除，无法恢复。`, '永久删除', true);
+      if (!ok) return;
+      for (const x of names) {
+        setBusy(x, '删除中');
+        try { await api('/api/envs/delete', { name: x }); state.selected.delete(x); } catch (e) { toast(`${x} 删除失败：${errText(e)}`, 'err'); }
+        clearBusy(x);
+      }
+      toast('删除完成', 'ok', 2500);
+      await refresh(); loadProxies();
+    }
+  }
+}
+
+// ---------- drawer ----------
+async function openDrawer(name) {
+  state.drawer = name; state.accounts = []; state.shown = new Set(); state.lastSteps = null; state.selftest = null; state.totp = {};
+  openLayer('drawer');
+  renderDrawer();
+  await loadAccounts();
+}
+
+async function loadAccounts() {
+  const name = state.drawer; if (!name) return;
+  try { const r = await api('/api/envs/accounts', { name }); state.accounts = r.accounts; state.sealed = r.sealed; }
+  catch (e) { toast('读取账号失败：' + errText(e), 'err'); }
+  renderDrawer();
+}
+
+function renderDrawer() {
+  const e = envOf(state.drawer);
+  if (!e) { $('#drawer').innerHTML = '<p class="sub">该环境已不存在。</p><button data-act="close-all">关闭</button>'; return; }
+  const busy = state.busy.has(e.name);
+  const running = e.status === 'running';
+  const c = e.last_check;
+  const steps = (state.lastSteps || []).map((s) => `<li>${s.ok ? '<span class="ok">✓</span>' : '<span class="bad">✗</span>'} ${esc(STEP[s.step] || s.step)}：${esc(s.ok ? s.detail : tr(s.code, s.detail))}${s.ok ? '' : `<div class="sub">${esc(s.detail)}</div>`}${s.ms != null ? ` <span class="sub">${s.ms} ms</span>` : ''}</li>`).join('');
+  const warns = c ? (c.warnings || []).map((w) => `<li><span class="warn">⚠</span> ${esc(tr(w.code, w.message))}<div class="sub">${esc(w.message)}</div></li>`).join('') : '';
+  const st = state.selftest;
+  const stLabel = { timezone: '时区', language: '语言', exit_ip: '出口 IP' };
+  const selftest = st ? (st.error ? `<p class="bad">${esc(st.error)}</p>` : `<div class="checks">${st.checks.map((k) => `<span>${k.ok ? '<span class="ok">✓</span>' : '<span class="bad">✗</span>'} ${esc(stLabel[k.key] || k.key)}：${esc(k.got ?? '—')}${k.ok ? '' : ` <span class="sub">应为 ${esc(k.want ?? '—')}</span>`}</span>`).join('')}</div>
+      <div class="kv"><div>UA</div><div class="mono">${esc(st.seen.userAgent)}</div><div>平台</div><div>${esc(st.seen.platform)}</div><div>屏幕</div><div>${esc((st.seen.screen || []).join(' × '))}</div>
+      <div>WebGL</div><div>${esc(st.seen.webglVendor)} / ${esc(st.seen.webglRenderer)}</div><div>Canvas 哈希</div><div class="mono">${esc(st.seen.canvas)}</div><div>硬件</div><div>${esc(st.seen.cores)} 核${st.seen.memory ? ' · ' + esc(st.seen.memory) + ' GB' : ''}</div></div>`) : '';
+  const accounts = state.accounts.map((a) => accountCard(a)).join('') || '<p class="sub">还没有账号。</p>';
+  const older = running && !(e.features || []).length ? '<p class="hint warn">这个环境是用旧镜像启动的：重启后才能在控制台里显示画面和打开网址。</p>' : '';
+  $('#drawer').innerHTML = `
+    <div class="row" style="justify-content:space-between"><h2>${esc(e.name)} ${statusBadge(e)}</h2><button data-act="close-all">关闭</button></div>
+    <div class="row">
+      <button class="primary" data-act="live" data-name="${esc(e.name)}" ${running && !busy ? '' : 'disabled'}>查看画面</button>
+      <button data-act="open" data-name="${esc(e.name)}" ${running && !busy ? '' : 'disabled'}>新标签打开</button>
+      <button data-act="d-open-url" ${can(e, 'open') && !busy ? '' : 'disabled'}>打开网址</button>
+      ${running ? `<button data-act="stop" data-name="${esc(e.name)}" ${busy ? 'disabled' : ''}>停止</button>` : `<button data-act="start" data-name="${esc(e.name)}" ${busy ? 'disabled' : ''}>启动</button>`}
+      <button data-act="copy-pass" data-name="${esc(e.name)}">复制桌面密码</button>
+    </div>
+    ${older}
+    <div class="kv" style="margin-top:10px">
+      <div>分组</div><div>${esc(e.group || '未分组')}</div>
+      <div>系统</div><div>${esc(OS[e.os] || e.os || '?')}（创建后固定）</div>
+      <div>语言</div><div>${esc(e.locale || '首次启动时按出口国家确定')}</div>
+      <div>Canvas</div><div>${esc(e.canvas === 'random' ? '随机数据' : 'Firefox 自带噪声')}</div>
+      <div>出口</div><div><span class="mono">${esc(e.exit_ip || '—')}</span> ${esc(e.country || '')} ${esc(e.timezone || '')}</div>
+      <div>桌面地址</div><div class="mono">${esc(e.url || '首次启动时分配')}${e.listen === '0.0.0.0' ? ' <span class="warn">（局域网可访问）</span>' : ''}</div>
+      <div>创建时间</div><div>${esc((e.created_at || '').slice(0, 19).replace('T', ' '))}${e.created_at ? ' UTC' : ''}</div>
+    </div>
+
+    <h3>代理与 IP 锁</h3>
+    <div class="row"><span class="mono">${esc(e.proxy)}</span></div>
+    <div class="row"><input type="text" id="d-proxy" placeholder="换代理：粘贴新的代理行" style="flex:1"><button data-act="d-check-proxy">检查</button><button data-act="d-save-proxy">保存</button></div>
+    <div class="row">
+      <label><input type="checkbox" id="d-lock" ${e.ip_lock ? 'checked' : ''}> IP 锁</label>
+      <span class="sub">${e.ip_lock ? (e.locked_ip ? '锁定在 <span class="mono">' + esc(e.locked_ip) + '</span>' : '下次检查或启动时锁定当前出口') : '关闭：出口变化只提醒，不阻止启动（适合轮换代理）'}</span>
+      ${e.ip_lock && e.locked_ip ? '<button class="small" data-act="d-reset-lock">重新锁定</button>' : ''}
+    </div>
+    <div id="d-proxy-result"></div>
+
+    <h3>检查</h3>
+    <div class="row">
+      <button data-act="check" data-name="${esc(e.name)}" ${busy ? 'disabled' : ''}>检查代理与出口</button>
+      <button data-act="selftest" ${running && !busy ? '' : 'disabled'} title="在环境里另开一个无头浏览器打开网页，看网页实际读到的时区、语言、出口 IP 和指纹">环境自检</button>
+      <span class="sub">${c ? '上次检查 ' + esc(ago(c.at)) : '还没检查过'}</span>
+    </div>
+    ${c ? `<div>${c.ok ? '<span class="ok">✓ 通过</span>' : '<span class="bad">✗ ' + esc(tr(c.error_code, '失败')) + '</span><div class="sub">' + esc(c.error || '') + '</div>'}
+      <div class="sub">${esc(c.ip || '')} ${esc(c.country || '')} ${esc(c.city || '')} ${esc(c.timezone || '')} ${c.org ? ' · ' + esc(c.org) : ''}</div></div>` : ''}
+    ${steps ? `<ul class="steps">${steps}</ul>` : ''}
+    ${warns ? `<ul class="steps">${warns}</ul>` : ''}
+    ${selftest}
+
+    <h3>设置（下次启动生效）</h3>
+    <div class="grid2">
+      <label>分组<input type="text" id="d-group" list="groups-dl" value="${esc(e.group || '')}"></label>
+      <label>标签（逗号分隔）<input type="text" id="d-tags" value="${esc((e.tags || []).join(', '))}"></label>
+      <label>桌面访问范围<select id="d-listen"><option value="127.0.0.1" ${e.listen !== '0.0.0.0' ? 'selected' : ''}>仅本机</option><option value="0.0.0.0" ${e.listen === '0.0.0.0' ? 'selected' : ''}>局域网其他设备也可打开</option></select></label>
+      <label>端口<input type="number" id="d-port" value="${esc(e.port || '')}" placeholder="自动"></label>
+    </div>
+    <label class="sub">启动时打开的网址（每行一个）</label>
+    <textarea id="d-urls" rows="2">${esc((e.start_urls || []).join('\n'))}</textarea>
+    <label class="sub">备注</label>
+    <textarea id="d-notes" rows="2">${esc(e.notes || '')}</textarea>
+    <div class="row"><button data-act="d-save" class="primary">保存设置</button></div>
+
+    <h3>账号（${state.accounts.length}）</h3>
+    <p class="hint">${state.sealed ? '密码和 2FA 密钥用本机钥匙串里的密钥加密保存。' : '<span class="warn">本机没有可用的系统钥匙串，密码只靠文件权限（仅本用户可读）保护。</span>'}控制台不会自动登录，复制后粘贴到环境的浏览器里。</p>
+    ${accounts}
+    <div id="acc-form"></div>
+    <div class="row"><button data-act="acc-new">添加账号</button></div>
+
+    <h3>危险操作</h3>
+    <button class="danger" data-act="d-delete">删除这个环境</button>
+  `;
+}
+
+function accountCard(a) {
+  const shown = state.shown.has(a.id);
+  const code = state.totp[a.id];
+  return `<div class="acc" data-acc="${esc(a.id)}">
+    <div class="top"><b>${esc(a.label || a.site || '账号')}</b><span><button class="small" data-act="acc-edit">编辑</button> <button class="small danger" data-act="acc-del">删除</button></span></div>
+    ${a.site ? `<div class="line"><span class="k">网站</span><span class="mono">${esc(a.site)}</span><button class="small" data-act="acc-copy" data-field="site">复制</button></div>` : ''}
+    ${a.username ? `<div class="line"><span class="k">账号</span><span class="mono">${esc(a.username)}</span><button class="small" data-act="acc-copy" data-field="username">复制</button></div>` : ''}
+    ${a.password ? `<div class="line"><span class="k">密码</span><span class="mono">${shown ? esc(a.password) : '••••••••'}</span><button class="small" data-act="acc-show">${shown ? '隐藏' : '显示'}</button><button class="small" data-act="acc-copy" data-field="password">复制</button></div>` : ''}
+    ${a.totp ? `<div class="line"><span class="k">2FA</span>${code ? `<span class="code">${esc(code.code)}</span><span class="sub">${esc(code.seconds_remaining)} 秒后变为 ${esc(code.next)}</span><button class="small" data-act="acc-copy-code">复制</button>` : ''}<button class="small" data-act="acc-totp">${code ? '刷新' : '获取验证码'}</button></div>` : ''}
+    ${a.notes ? `<div class="line"><span class="k">备注</span><span>${esc(a.notes)}</span></div>` : ''}
+  </div>`;
+}
+
+function accountForm(a) {
+  a = a || {};
+  $('#acc-form').innerHTML = `<div class="acc"><b>${a.id ? '编辑账号' : '添加账号'}</b>
+    <div class="grid2">
+      <label>标签<input type="text" id="af-label" value="${esc(a.label || '')}" placeholder="例如 Gmail"></label>
+      <label>网站<input type="text" id="af-site" value="${esc(a.site || '')}" placeholder="https://…"></label>
+      <label>账号<input type="text" id="af-username" value="${esc(a.username || '')}"></label>
+      <label>密码<input type="text" id="af-password" value="${esc(a.password || '')}" autocomplete="off"></label>
+      <label>2FA 密钥（base32 或 otpauth://）<input type="text" id="af-totp" value="${esc(a.totp || '')}" autocomplete="off"></label>
+    </div>
+    <label class="sub">备注</label><textarea id="af-notes" rows="2">${esc(a.notes || '')}</textarea>
+    <div class="row"><button class="primary" data-act="acc-save" data-id="${esc(a.id || '')}">保存</button><button data-act="acc-cancel">取消</button></div></div>`;
+}
+
+// ---------- batch import ----------
+function importOptions() {
+  return {
+    prefix: $('#imp-prefix').value.trim() || 'env', os: $('#imp-os').value, canvas: $('#imp-canvas').value, group: $('#imp-group').value.trim(),
+    site: $('#imp-site').value.trim(), label: $('#imp-label').value.trim(), tags: splitList($('#imp-tags').value), start_urls: lines($('#imp-urls').value),
+    check: $('#imp-check').checked, fix_scheme: $('#imp-fix').checked, ip_lock: $('#imp-lock').checked,
+    skipdup: $('#imp-skipdup').checked, start: $('#imp-start').checked,
+    conc: Math.max(1, Math.min(8, parseInt($('#imp-conc').value, 10) || 3)),
+  };
+}
+
+const IMP_STATE = { ready: ['', '待导入'], error: ['bad', '格式错误'], dup: ['warn', '重复，跳过'], checking: ['', '检查并创建中…'], created: ['ok', '已创建'], failed: ['bad', '失败'], starting: ['', '启动中…'], started: ['ok', '已启动'], startfail: ['bad', '已创建，启动失败'] };
+const SHAPE = { Url: 'URL', HostPort: 'host:port', HostPortUserPass: 'host:port:user:pass', AtSign: 'user:pass@host:port', UserPassHostPort: 'user:pass:host:port', HostPortAtUserPass: 'host:port@user:pass' };
+
+function renderImport() {
+  const rows = state.importRows;
+  const ready = rows.filter((r) => r.state === 'ready').length;
+  $('#imp-run').disabled = !ready || state.importing;
+  $('#imp-run').textContent = ready ? `开始导入 ${ready} 条` : '开始导入';
+  const n = (s) => rows.filter((r) => r.state === s).length;
+  const made = n('created') + n('started') + n('startfail');
+  $('#imp-summary').textContent = rows.length ? `共 ${rows.length} 行：格式错误 ${n('error')}，重复 ${n('dup')}` + (made ? `；已创建 ${made}` : '') + (n('failed') ? `；失败 ${n('failed')}` : '') : '';
+  if (!rows.length) { $('#imp-rows').innerHTML = ''; return; }
+  $('#imp-rows').innerHTML = `<table class="imp-table"><thead><tr><th>行</th><th>代理</th><th>格式</th><th>账号</th><th>状态</th></tr></thead><tbody>${rows.map((r) => {
+    const [k, label] = IMP_STATE[r.state] || ['', r.state];
+    const acc = r.username ? `${esc(r.username)}${r.password ? ' · 有密码' : ''}${r.totp ? (r.totp_error ? ' · <span class="bad">2FA 无效</span>' : ' · 2FA') : ''}` : '<span class="sub">—</span>';
+    return `<tr><td>${r.line}</td><td class="mono">${esc(r.display)}</td><td class="sub">${esc(SHAPE[r.shape] || '')}</td><td>${acc}</td><td><span class="${k}">${esc(label)}</span>${r.result ? `<div class="sub">${esc(r.result)}</div>` : ''}${r.error ? `<div class="sub">${esc(r.error)}</div>` : ''}</td></tr>`;
+  }).join('')}</tbody></table>`;
+}
+
+const PREFIX_RE = /^[a-z0-9][a-z0-9-]{0,35}$/;
+
+async function previewImport() {
+  const o = importOptions();
+  if (!PREFIX_RE.test(o.prefix)) { toast('名称前缀只能用小写字母、数字和 -，不能以 - 开头', 'err'); return; }
+  try {
+    const r = await api('/api/import/preview', { text: $('#imp-text').value });
+    state.importRows = r.lines.map((l) => ({ ...l, state: l.error || l.totp_error ? 'error' : l.duplicate && o.skipdup ? 'dup' : 'ready', result: '', error: l.error || (l.totp_error ? '2FA 密钥无效：' + l.totp_error : '') }));
+    if (!state.importRows.length) toast('没有可读的行', 'warn', 2500);
+  } catch (e) { toast('预览失败：' + errText(e), 'err'); }
+  renderImport();
+}
+
+function checkSummary(res) {
+  const c = res.check;
+  return res.name + (c ? `：${c.ip} ${c.country || ''} ${c.timezone || ''}${c.org ? ' · ' + c.org : ''}` : '（未检查）') + (res.switched ? `；已自动改为 ${res.switched}` : '') +
+    (c && c.warnings && c.warnings.length ? '；⚠ ' + c.warnings.map((w) => tr(w.code, w.message)).join('；') : '');
+}
+
+async function runImport() {
+  const o = importOptions();
+  const rows = state.importRows.filter((r) => r.state === 'ready');
+  if (!rows.length) return;
+  state.importing = true;
+  await pool(rows, o.conc, async (r) => {
+    r.state = 'checking'; renderImport();
+    const account = r.username || r.password ? { label: o.label, site: o.site, username: r.username, password: r.password, totp: r.totp } : null;
+    try {
+      const res = await api('/api/envs/create', { proxy: r.proxy, prefix: o.prefix, os: o.os, canvas: o.canvas, group: o.group, ip_lock: o.ip_lock, check: o.check, fix_scheme: o.fix_scheme, start_urls: o.start_urls, tags: o.tags, account });
+      r.state = 'created'; r.name = res.name; r.result = checkSummary(res);
+    } catch (e) { r.state = 'failed'; r.result = errText(e); }
+    renderImport();
+  });
+  await refresh();
+  if (o.start) {
+    for (const r of rows.filter((x) => x.state === 'created')) {
+      r.state = 'starting'; renderImport();
+      r.state = (await startEnv(r.name)) ? 'started' : 'startfail'; renderImport();
+    }
+  }
+  state.importing = false;
+  renderImport();
+  const made = rows.filter((r) => r.name).length;
+  toast(`导入完成：创建 ${made} 个，失败 ${rows.length - made} 个`, made === rows.length ? 'ok' : 'warn', 8000);
+}
+
+// ---------- templates ----------
+async function loadTemplates() {
+  try { state.templates = (await api('/api/templates')).templates || []; } catch (e) { toast('读取模板失败：' + errText(e), 'err'); }
+  renderTemplates(); renderGroupControls();
+}
+
+function tplOptions(withNone) {
+  return (withNone ? '<option value="">不用模板</option>' : '') + state.templates.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('');
+}
+
+function renderTemplates() {
+  if (!state.templates.length) { $('#templates').innerHTML = '<div class="empty" style="grid-column:1/-1">还没有模板。模板保存一组环境共用的设置，配合代理池可以一次生成多个环境。</div>'; return; }
+  $('#templates').innerHTML = state.templates.map((t) => `<div class="card" data-tpl="${esc(t.id)}">
+    <h3>${esc(t.name)}</h3>
+    <div class="kv">
+      <div>名称</div><div class="mono">${esc(t.prefix)}-001, ${esc(t.prefix)}-002…</div>
+      <div>系统</div><div>${esc(OS[t.os] || 'Windows')} · Canvas ${esc(t.canvas === 'random' ? '随机数据' : 'Firefox 噪声')}</div>
+      <div>分组</div><div>${esc(t.group || '—')}</div>
+      <div>标签</div><div>${esc((t.tags || []).join(', ') || '—')}</div>
+      <div>启动网址</div><div class="mono">${esc((t.start_urls || []).join(' ') || '—')}</div>
+      <div>IP 锁</div><div>${t.ip_lock ? '开启' : '关闭'}</div>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button class="small primary" data-act="tpl-gen">批量生成</button>
+      <button class="small" data-act="tpl-one">新建一个</button>
+      <button class="small" data-act="tpl-edit">编辑</button>
+      <button class="small danger" data-act="tpl-del">删除</button>
+    </div></div>`).join('');
+}
+
+function tplForm(t) {
+  t = t || { prefix: 'env', ip_lock: true };
+  $('#tpl-title').textContent = t.id ? '编辑模板' : '新建模板';
+  $('#t-id').value = t.id || '';
+  $('#t-name').value = t.name || '';
+  $('#t-prefix').value = t.prefix || 'env';
+  $('#t-os').value = t.os || 'windows';
+  $('#t-canvas').value = t.canvas || 'firefox';
+  $('#t-group').value = t.group || '';
+  $('#t-tags').value = (t.tags || []).join(', ');
+  $('#t-urls').value = (t.start_urls || []).join('\n');
+  $('#t-notes').value = t.notes || '';
+  $('#t-lock').checked = t.ip_lock !== false;
+  openLayer('tpl');
+  $('#t-name').focus();
+}
+
+async function saveTemplate() {
+  const prefix = $('#t-prefix').value.trim();
+  if (!PREFIX_RE.test(prefix)) { toast('名称前缀只能用小写字母、数字和 -，不能以 - 开头', 'err'); return; }
+  const template = {
+    id: $('#t-id').value || undefined, name: $('#t-name').value.trim(), prefix, os: $('#t-os').value, canvas: $('#t-canvas').value,
+    group: $('#t-group').value.trim(), tags: splitList($('#t-tags').value), start_urls: lines($('#t-urls').value), notes: $('#t-notes').value, ip_lock: $('#t-lock').checked,
+  };
+  if (!template.name) { toast('给模板起个名字', 'warn', 2500); return; }
+  try { await api('/api/templates/save', { template }); toast('模板已保存', 'ok', 2000); closeLayer('tpl'); await loadTemplates(); }
+  catch (e) { toast('保存失败：' + errText(e), 'err'); }
+}
+
+const tplById = (id) => state.templates.find((t) => t.id === id);
+function tplBody(t) {
+  return t ? { prefix: t.prefix, os: t.os || 'windows', canvas: t.canvas || 'firefox', group: t.group, tags: t.tags, start_urls: t.start_urls, notes: t.notes, ip_lock: t.ip_lock } : {};
+}
+
+// ---------- quick create ----------
+function poolOptions(selectedId) {
+  // Failed ones stay pickable: creating checks the proxy again anyway.
+  const free = [...freeProxies(false), ...state.proxies.filter((p) => !p.assigned.length && p.last_check && !p.last_check.ok)];
+  const label = (p) => `${p.display}${p.label ? ' · ' + p.label : ''}${p.last_check ? (p.last_check.ok ? ` · ✓ ${p.last_check.ip || ''} ${p.last_check.country || ''}` : ' · ✗ 上次检测失败') : ' · 未检测'}`;
+  if (!free.length) return '<option value="">代理池里没有未分配的代理</option>';
+  return free.map((p) => `<option value="${esc(p.id)}" ${p.id === selectedId ? 'selected' : ''}>${esc(label(p))}</option>`).join('');
+}
+
+async function openQuick(opts = {}) {
+  $('#q-tpl').innerHTML = tplOptions(true);
+  $('#q-status').textContent = '';
+  $('#q-run').disabled = false;
+  openLayer('quick');
+  await loadProxies();
+  $('#q-pool').innerHTML = poolOptions(opts.proxyId);
+  if (opts.proxyId) { $('#q-src').value = 'pool'; }
+  if (opts.tplId) { $('#q-tpl').value = opts.tplId; applyQuickTpl(); }
+  syncQuickSrc();
+  (opts.proxyId ? $('#q-name') : $('#q-src').value === 'paste' ? $('#q-proxy') : $('#q-name')).focus();
+}
+
+function syncQuickSrc() {
+  const pool = $('#q-src').value === 'pool';
+  $('#q-pool-box').hidden = !pool; $('#q-paste-box').hidden = pool;
+}
+
+function applyQuickTpl() {
+  const t = tplById($('#q-tpl').value);
+  if (!t) return;
+  $('#q-prefix').value = t.prefix || 'env'; $('#q-os').value = t.os || 'windows'; $('#q-canvas').value = t.canvas || 'firefox';
+  $('#q-group').value = t.group || ''; $('#q-tags').value = (t.tags || []).join(', '); $('#q-urls').value = (t.start_urls || []).join('\n');
+  $('#q-lock').checked = t.ip_lock !== false;
+}
+
+async function runQuick() {
+  const status = (s) => { $('#q-status').textContent = s; };
+  const fromPool = $('#q-src').value === 'pool';
+  const body = {
+    prefix: $('#q-prefix').value.trim() || 'env', os: $('#q-os').value, canvas: $('#q-canvas').value, group: $('#q-group').value.trim(),
+    tags: splitList($('#q-tags').value), start_urls: lines($('#q-urls').value), ip_lock: $('#q-lock').checked, check: true, fix_scheme: true,
+    notes: (tplById($('#q-tpl').value) || {}).notes || '',
+  };
+  const name = $('#q-name').value.trim();
+  if (name) body.name = name;
+  else if (!PREFIX_RE.test(body.prefix)) { toast('名称前缀只能用小写字母、数字和 -，不能以 - 开头', 'err'); return; }
+  if (name && !/^[a-z0-9][a-z0-9-]{0,39}$/.test(name)) { toast('名称只能用小写字母、数字和 -，1-40 个字符，不能以 - 开头', 'err'); return; }
+  if (fromPool) { body.proxy_id = $('#q-pool').value; if (!body.proxy_id) { toast('代理池里没有可用的代理', 'warn'); return; } }
+  else { body.proxy = $('#q-proxy').value.trim(); if (!body.proxy) { toast('先粘贴一个代理', 'warn', 2500); $('#q-proxy').focus(); return; } }
+  const a = { site: $('#q-a-site').value.trim(), username: $('#q-a-user').value.trim(), password: $('#q-a-pass').value, totp: $('#q-a-totp').value.trim() };
+  if (a.username || a.password) body.account = a;
+  $('#q-run').disabled = true;
+  status('检查代理并创建…');
+  let res;
+  try { res = await api('/api/envs/create', body); }
+  catch (e) { status(''); $('#q-run').disabled = false; toast('创建失败：' + errText(e), 'err'); return; }
+  toast('已创建 ' + checkSummary(res), 'ok', 7000);
+  await refresh(); loadProxies();
+  if (!$('#q-start').checked) { closeLayer('quick'); $('#q-run').disabled = false; return; }
+  status('启动中（首次启动会生成固定指纹，约 10–30 秒）…');
+  const ok = await startEnv(res.name);
+  $('#q-run').disabled = false; status('');
+  for (const id of ['q-name', 'q-proxy', 'q-a-site', 'q-a-user', 'q-a-pass', 'q-a-totp']) $('#' + id).value = '';
+  closeLayer('quick');
+  if (ok && $('#q-live').checked) openLive(res.name, [res.name]);
+}
+
+// ---------- generate from a template ----------
+async function openGen(tplId) {
+  $('#g-tpl').innerHTML = tplOptions(true);
+  if (tplId) $('#g-tpl').value = tplId;
+  $('#g-rows').innerHTML = ''; $('#g-status').textContent = ''; $('#g-run').disabled = false;
+  openLayer('gen');
+  await loadProxies();
+  renderGenAvail();
+}
+
+function renderGenAvail() {
+  const ok = freeProxies(true).length; const all = freeProxies(false).length;
+  $('#g-avail').innerHTML = all ? `代理池中未分配的代理：检测通过 ${ok} 个，未检测 ${all - ok} 个（检测失败的不会使用）。每个新环境用一个代理，创建前会检查。` :
+    '<span class="warn">代理池里没有未分配的代理。</span>先到「代理池」导入代理，或者用「批量导入」直接粘贴代理列表。';
+}
+
+async function runGen() {
+  const t = tplById($('#g-tpl').value);
+  const want = Math.max(1, Math.min(200, parseInt($('#g-count').value, 10) || 1));
+  const conc = Math.max(1, Math.min(8, parseInt($('#g-conc').value, 10) || 3));
+  const autoNext = $('#g-next').checked;
+  const queue = freeProxies($('#g-onlyok').checked).slice();
+  if (!queue.length) { toast('没有可用的代理', 'warn'); return; }
+  if (queue.length < want) toast(`可用代理只有 ${queue.length} 个，最多生成 ${queue.length} 个环境`, 'warn', 6000);
+  const rows = [];
+  const render = () => {
+    const made = rows.filter((r) => r.name).length;
+    $('#g-status').textContent = `已创建 ${made} / ${want}` + (rows.some((r) => r.state === 'bad') ? `，失败 ${rows.filter((r) => r.state === 'bad').length}` : '');
+    $('#g-rows').innerHTML = `<table class="imp-table"><thead><tr><th>代理</th><th>结果</th></tr></thead><tbody>${rows.map((r) => `<tr><td class="mono">${esc(r.display)}</td><td class="${r.state === 'ok' ? 'ok' : r.state === 'bad' ? 'bad' : ''}">${esc(r.text)}</td></tr>`).join('')}</tbody></table>`;
+  };
+  $('#g-run').disabled = true;
+  let made = 0; let attempts = 0;
+  const worker = async () => {
+    while (made + inflight() < want && queue.length && (autoNext || attempts < want)) {
+      const p = queue.shift(); attempts++;
+      const r = { display: p.display, state: '', text: '检查并创建中…', busy: true }; rows.push(r); render();
+      try {
+        const res = await api('/api/envs/create', { ...tplBody(t), proxy_id: p.id, check: true, fix_scheme: true });
+        r.name = res.name; r.state = 'ok'; r.text = checkSummary(res); made++;
+      } catch (e) { r.state = 'bad'; r.text = errText(e); }
+      r.busy = false; render();
+    }
+  };
+  const inflight = () => rows.filter((r) => r.busy).length;
+  await Promise.all(Array.from({ length: conc }, worker));
+  await refresh(); await loadProxies(); renderGenAvail();
+  if ($('#g-start').checked) {
+    for (const r of rows.filter((x) => x.name)) { r.text += '；启动中…'; render(); r.text = r.text.replace('；启动中…', (await startEnv(r.name)) ? '；已启动' : '；启动失败'); render(); }
+  }
+  $('#g-run').disabled = false;
+  toast(`生成完成：创建 ${made} 个` + (made < want ? `，少于计划的 ${want} 个` : ''), made === want ? 'ok' : 'warn', 8000);
+}
+
+// ---------- proxy pool ----------
+async function loadProxies() {
+  try { state.proxies = (await api('/api/proxies')).proxies || []; } catch (e) { toast('读取代理池失败：' + errText(e), 'err'); }
+  const ids = new Set(state.proxies.map((p) => p.id));
+  for (const id of [...state.poolSel]) if (!ids.has(id)) state.poolSel.delete(id);
+  renderPool();
+}
+
+function poolVisible() {
+  const q = $('#pool-search').value.trim().toLowerCase();
+  const f = $('#pool-filter').value;
+  return state.proxies.filter((p) => {
+    const c = p.last_check;
+    if (f === 'free' && p.assigned.length) return false;
+    if (f === 'used' && !p.assigned.length) return false;
+    if (f === 'ok' && !(c && c.ok)) return false;
+    if (f === 'bad' && !(c && !c.ok)) return false;
+    if (f === 'new' && c) return false;
+    if (!q) return true;
+    return [p.display, p.label, ...(p.tags || []), c && c.ip, c && c.country, ...p.assigned].some((v) => String(v || '').toLowerCase().includes(q));
+  });
+}
+
+function renderPool() {
+  const list = poolVisible();
+  const free = state.proxies.filter((p) => !p.assigned.length).length;
+  $('#pool-count').textContent = `共 ${state.proxies.length} 个，未分配 ${free} 个` + (state.poolSel.size ? `，已选 ${state.poolSel.size} 个` : '');
+  if (!state.proxies.length) { $('#pool').innerHTML = '<div class="empty">代理池是空的。点「导入代理」粘贴代理列表。</div>'; return; }
+  const all = list.length && list.every((p) => state.poolSel.has(p.id));
+  $('#pool').innerHTML = `<table><thead><tr><th style="width:28px"><input type="checkbox" data-act="pool-select-all" ${all ? 'checked' : ''}></th><th>代理</th><th>检测</th><th>使用它的环境</th><th>添加时间</th><th>操作</th></tr></thead><tbody>${list.map((p) => {
+    const busy = state.busy.has('pool:' + p.id);
+    return `<tr data-pid="${esc(p.id)}" class="${state.poolSel.has(p.id) ? 'sel' : ''}">
+      <td><input type="checkbox" data-act="pool-select" ${state.poolSel.has(p.id) ? 'checked' : ''}></td>
+      <td><span class="mono">${esc(p.display)}</span>${(p.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}<div class="sub">${esc(p.label)}</div></td>
+      <td>${busy ? '<span class="badge b-busy">检测中…</span>' : checkCell(p.last_check) + (p.last_check && p.last_check.ok ? `<div class="sub">${esc(p.last_check.ip || '')} ${esc(p.last_check.country || '')} ${esc(p.last_check.city || '')}</div>` : '')}</td>
+      <td>${p.assigned.length ? p.assigned.map((n) => `<a href="#" class="link" data-act="details" data-name="${esc(n)}">${esc(n)}</a>`).join('') : '<span class="sub">未分配</span>'}</td>
+      <td class="sub">${esc(ago(p.added_at))}</td>
+      <td class="actions"><button class="small" data-act="pool-check" ${busy ? 'disabled' : ''}>检测</button><button class="small primary" data-act="pool-use" ${p.assigned.length ? 'disabled' : ''}>用它新建</button><button class="small" data-act="pool-edit">备注</button><button class="small danger" data-act="pool-del">删除</button></td></tr>`;
+  }).join('')}</tbody></table>`;
+}
+
+async function checkPool(ids) {
+  for (const id of ids) state.busy.set('pool:' + id, '检测中');
+  renderPool();
+  let ok = 0; let switched = 0;
+  await pool(ids, 4, async (id) => {
+    try {
+      const r = await api('/api/proxies/check', { id });
+      if (r.record.ok) ok++;
+      if (r.switched) switched++;
+    } catch (e) { toast('检测失败：' + errText(e), 'err'); }
+    state.busy.delete('pool:' + id);
+    const p = state.proxies.find((x) => x.id === id);
+    if (p) { try { const fresh = (await api('/api/proxies')).proxies; state.proxies = fresh; } catch (e) { /* shown on the next load */ } }
+    renderPool();
+  });
+  await loadProxies();
+  toast(`检测完成：${ok} 个通过，${ids.length - ok} 个未通过` + (switched ? `；${switched} 个已自动改正协议` : ''), ok === ids.length ? 'ok' : 'warn', 7000);
+}
+
+async function importPool() {
+  const text = $('#pi-text').value;
+  if (!text.trim()) { toast('先粘贴代理', 'warn', 2500); return; }
+  try {
+    const before = new Set(state.proxies.map((p) => p.id));
+    const r = await api('/api/proxies/import', { text, label: $('#pi-label').value.trim(), tags: splitList($('#pi-tags').value) });
+    $('#pi-status').textContent = `新增 ${r.added} 个，重复 ${r.duplicates.length} 个，格式错误 ${r.errors.length} 个` + (r.errors.length ? `（第 ${r.errors.map((e) => e.line).join('、')} 行）` : '');
+    toast(`代理池新增 ${r.added} 个`, r.errors.length ? 'warn' : 'ok');
+    await loadProxies();
+    if (r.added && !r.errors.length) { $('#pi-text').value = ''; closeLayer('pool-import'); }
+    if (r.added && $('#pi-check').checked) await checkPool(state.proxies.filter((p) => !before.has(p.id)).map((p) => p.id));
+  } catch (e) { toast('导入失败：' + errText(e), 'err'); }
+}
+
+// ---------- monitor wall ----------
+const wall = { urls: new Map(), at: new Map(), key: '', timer: null, running: false };
+
+function wallList() {
+  const scope = $('#wall-scope').value || 'running';
+  let list;
+  if (scope === 'running') list = state.envs.filter((e) => e.status === 'running');
+  else if (scope === 'filter') list = visible();
+  else if (scope === 'selected') list = state.envs.filter((e) => state.selected.has(e.name));
+  else if (scope === 'picked') list = (state.wallPick || []).map(envOf).filter(Boolean);
+  else if (scope.startsWith('g:')) list = state.envs.filter((e) => e.group === scope.slice(2));
+  else list = [];
+  return list;
+}
+
+const LIVE_TILE_CAP = 12;
+
+function renderWall(force = false) {
+  const list = wallList();
+  const mode = $('#wall-mode').value;
+  const cols = parseInt($('#wall-cols').value, 10) || 3;
+  const key = [mode, cols, ...list.map((e) => `${e.name}:${e.status}:${(e.features || []).join('+')}:${state.busy.get(e.name) || ''}`)].join('|');
+  const running = list.filter((e) => e.status === 'running');
+  $('#wall-count').textContent = `${list.length} 个环境，运行中 ${running.length}`;
+  $('#wall-hint').textContent = mode === 'live' ? (running.length > LIVE_TILE_CAP ? `实时画面最多同时显示 ${LIVE_TILE_CAP} 个，其余显示截图。` : '实时画面可以直接点进去操作；每个画面都是一路远程桌面连接，数量多时较占资源。') : '截图模式只定时抓取画面，点击画面打开可操作的实时窗口。';
+  if (!force && key === wall.key) { updateStamps(); return; }
+  wall.key = key;
+  $('#wall').style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+  if (!list.length) { $('#wall').innerHTML = '<div class="empty" style="grid-column:1/-1">这个范围里没有环境。</div>'; return; }
+  let live = 0;
+  $('#wall').innerHTML = list.map((e) => {
+    const on = e.status === 'running';
+    const busy = state.busy.get(e.name);
+    const useLive = mode === 'live' && on && can(e, 'view') && live++ < LIVE_TILE_CAP;
+    const shot = wall.urls.get(e.name);
+    let screen;
+    if (!on) screen = `<span>${esc(busy ? busy + '…' : STATUS[e.status] || e.status)}</span>`;
+    else if (useLive) screen = `<iframe data-live="${esc(e.name)}" allow="clipboard-read; clipboard-write" title="${esc(e.name)}"></iframe>`;
+    else screen = (shot ? `<img data-shot="${esc(e.name)}" src="${shot}" alt="">` : `<img data-shot="${esc(e.name)}" alt=""><span>正在抓取画面…</span>`) + `<span class="stamp" data-stamp="${esc(e.name)}"></span>`;
+    return `<div class="tile ${state.selected.has(e.name) ? 'sel' : ''}" data-name="${esc(e.name)}">
+      <div class="tile-head"><input type="checkbox" data-act="select" ${state.selected.has(e.name) ? 'checked' : ''}><b>${esc(e.name)}</b>${e.group ? `<span class="gtag">${esc(e.group)}</span>` : ''}<span class="sub">${esc(e.exit_ip || '')} ${esc(e.country || '')}</span></div>
+      <div class="screen" ${on && !useLive ? 'data-act="live"' : ''}>${screen}</div>
+      <div class="tile-foot">
+        ${on ? `<button class="small primary" data-act="live">操作</button><button class="small" data-act="open">↗ 新标签</button><button class="small" data-act="wall-url" ${can(e, 'open') ? '' : 'disabled'}>打开网址</button><button class="small" data-act="stop" ${busy ? 'disabled' : ''}>停止</button>`
+        : `<button class="small primary" data-act="start" ${busy ? 'disabled' : ''}>启动</button>`}
+        <button class="small" data-act="details">详情</button>
+      </div></div>`;
+  }).join('');
+  for (const f of $$('#wall iframe[data-live]')) {
+    viewUrl(f.dataset.live).then((u) => { f.src = u; }).catch((err) => { f.replaceWith(Object.assign(document.createElement('span'), { textContent: errText(err) })); });
+  }
+  updateStamps();
+  wallTick();
+}
+
+function updateStamps() {
+  for (const el of $$('#wall [data-stamp]')) { const at = wall.at.get(el.dataset.stamp); el.textContent = at ? Math.round((Date.now() - at) / 1000) + ' 秒前' : ''; }
+}
+
+async function wallTick() {
+  if (state.view !== 'wall' || document.hidden || wall.running) return;
+  const imgs = $$('#wall img[data-shot]');
+  if (!imgs.length) return;
+  wall.running = true;
+  const cols = parseInt($('#wall-cols').value, 10) || 3;
+  const width = Math.min(1280, Math.round(((window.innerWidth - 60) / cols) * (window.devicePixelRatio || 1)));
+  try {
+    await pool(imgs.map((i) => i.dataset.shot), 4, async (name) => {
+      try {
+        const blob = await apiBlob('/api/envs/screenshot', { name, width });
+        const url = URL.createObjectURL(blob);
+        const old = wall.urls.get(name);
+        wall.urls.set(name, url); wall.at.set(name, Date.now());
+        const img = $(`#wall img[data-shot="${CSS.escape(name)}"]`);
+        if (img) { img.src = url; const hint = img.nextElementSibling; if (hint && hint.tagName === 'SPAN' && !hint.dataset.stamp) hint.remove(); }
+        if (old) URL.revokeObjectURL(old);
+      } catch (e) { /* the tile keeps its last picture; the stamp shows its age */ }
+    });
+  } finally { wall.running = false; updateStamps(); }
+}
+
+function scheduleWall() {
+  clearInterval(wall.timer);
+  const every = parseInt($('#wall-every').value, 10);
+  if (every > 0) wall.timer = setInterval(wallTick, every * 1000);
+}
+
+// ---------- live view ----------
+async function openLive(name, list) {
+  if (!list) list = state.view === 'wall' ? wallList().map((e) => e.name) : visible().map((e) => e.name);
+  state.live = { name, list: list.includes(name) ? list : [name, ...list] };
+  openLayer('live');
+  renderLiveHead();
+  const body = $('#live-body');
+  const e = envOf(name);
+  if (!e || e.status !== 'running') { body.innerHTML = `<div>${esc(name)} 没有在运行。</div>`; return; }
+  if (!can(e, 'view')) {
+    body.innerHTML = `<div style="text-align:center">这个环境是用旧镜像启动的，不能在这里显示画面。<br><br><button data-act="live-restart">重启以启用</button> <button data-act="live-tab">在新标签打开</button></div>`;
+    return;
+  }
+  body.innerHTML = '<div>连接中…</div>';
+  try {
+    const u = await viewUrl(name);
+    if (!state.live || state.live.name !== name) return;
+    body.innerHTML = '';
+    const f = document.createElement('iframe');
+    f.allow = 'clipboard-read; clipboard-write; fullscreen';
+    f.title = name;
+    f.src = u;
+    body.appendChild(f);
+    f.focus();
+  } catch (err) { body.innerHTML = `<div class="bad">${esc(errText(err))}</div>`; }
+}
+
+function renderLiveHead() {
+  if (!state.live) return;
+  const e = envOf(state.live.name) || { name: state.live.name };
+  const i = state.live.list.indexOf(e.name);
+  $('#live-title').textContent = e.name;
+  $('#live-sub').textContent = [e.group, e.exit_ip, e.country, e.timezone, state.live.list.length > 1 ? `${i + 1} / ${state.live.list.length}` : ''].filter(Boolean).join(' · ');
+}
+
+function liveStep(d) {
+  if (!state.live) return;
+  const l = state.live.list.filter((n) => (envOf(n) || {}).status === 'running');
+  if (l.length < 2) return;
+  const i = l.indexOf(state.live.name);
+  openLive(l[(i + d + l.length) % l.length], state.live.list);
+}
+
+// ---------- views ----------
+function setView(v) {
+  state.view = v;
+  for (const b of $$('#tabs button')) b.classList.toggle('on', b.dataset.v === v);
+  for (const s of ['envs', 'wall', 'proxies', 'templates']) $('#view-' + s).hidden = s !== v;
+  if (v === 'wall') { renderWall(true); scheduleWall(); } else clearInterval(wall.timer);
+  if (v === 'proxies') loadProxies();
+  if (v === 'templates') loadTemplates();
+}
+
+// ---------- events ----------
+const nameOf = (el) => { const h = el.closest('[data-name]'); return el.dataset.name || (h && h.dataset.name) || state.drawer; };
+const pidOf = (el) => { const h = el.closest('[data-pid]'); return h && h.dataset.pid; };
+const tplOf = (el) => { const h = el.closest('[data-tpl]'); return h && h.dataset.tpl; };
+
+function toggleSelect(name, on) {
+  on ? state.selected.add(name) : state.selected.delete(name);
+  for (const t of $$(`#wall .tile[data-name="${CSS.escape(name)}"]`)) {
+    t.classList.toggle('sel', on); const c = $('input[data-act="select"]', t); if (c) c.checked = on;
+  }
+  renderTable();
+}
+
+async function deleteProxies(ids) {
+  if (!ids.length) { toast('先勾选代理', 'warn', 2500); return; }
+  const used = state.proxies.filter((p) => ids.includes(p.id) && p.assigned.length);
+  const ok = await confirmBox('删除代理', `从代理池删除 ${ids.length} 个代理。` + (used.length ? `\n\n其中 ${used.length} 个正被环境使用；删除只是从池里移除，环境自己保存的代理不受影响。` : ''), '删除', true);
+  if (!ok) return;
+  try { const r = await api('/api/proxies/delete', { ids }); toast(`已删除 ${r.deleted} 个代理`, 'ok', 2500); for (const id of ids) state.poolSel.delete(id); }
+  catch (e) { toast('删除失败：' + errText(e), 'err'); }
+  await loadProxies();
+}
+
+const actions = {
+  'view': (_, el) => setView(el.dataset.v),
+  'refresh': () => { loadSystem(); refresh(); loadProxies(); loadTemplates(); },
+  'setup-docker': () => startDocker(false),
+  'setup-pull': () => startPull(false, false),
+  'setup-recheck': () => loadSetup(),
+  'open-quick': () => openQuick(),
+  'open-gen': () => openGen(),
+  'open-import': () => { openLayer('import'); $('#imp-text').focus(); },
+  'open-pool-import': () => { $('#pi-status').textContent = ''; openLayer('pool-import'); $('#pi-text').focus(); },
+  'close-all': () => closeAll(),
+  'confirm-yes': () => closeConfirm(true),
+  'confirm-no': () => closeConfirm(false),
+  'ask-yes': () => closeAsk(true),
+  'ask-no': () => closeAsk(false),
+
+  'select': (name, el) => toggleSelect(name, el.checked),
+  'select-list': (_, el) => { for (const n of (el.dataset.names || '').split(',').filter(Boolean)) el.checked ? state.selected.add(n) : state.selected.delete(n); renderTable(); },
+  'clear-sel': () => { state.selected.clear(); renderTable(); if (state.view === 'wall') renderWall(true); },
+  'bulk': (_, el) => bulk(el.dataset.k),
+  'group-op': (_, el) => {
+    const names = (el.dataset.names || '').split(',').filter(Boolean);
+    const k = el.dataset.k;
+    if (k === 'select') { for (const n of names) state.selected.add(n); renderTable(); return; }
+    if (k === 'wall') {
+      const g = el.dataset.group;
+      if (g) { renderGroupControls(); $('#wall-scope').value = 'g:' + g; }
+      else { state.wallPick = names; renderGroupControls(); $('#wall-scope').value = 'picked'; }
+      return setView('wall');
+    }
+    return bulk(k, names);
+  },
+
+  'details': (name, _, ev) => { ev.preventDefault(); if (isOpen('live')) closeLayer('live'); openDrawer(name); },
+  'start': (name) => startEnv(name),
+  'stop': (name) => stopEnv(name),
+  'check': (name) => checkEnv(name),
+  'open': (name) => openEnv(name),
+  'live': (name) => { if (isOpen('drawer')) closeLayer('drawer'); openLive(name); },
+  'live-prev': () => liveStep(-1),
+  'live-next': () => liveStep(1),
+  'live-url': () => state.live && askUrls([state.live.name]),
+  'live-tab': () => state.live && openEnv(state.live.name),
+  'live-details': () => { const n = state.live && state.live.name; closeLayer('live'); if (n) openDrawer(n); },
+  'live-restart': async () => {
+    const n = state.live && state.live.name; if (!n) return;
+    $('#live-body').innerHTML = '<div>重启中…</div>';
+    if (await startEnv(n)) openLive(n, state.live ? state.live.list : [n]);
+  },
+  'wall-url': (name) => askUrls([name]),
+  'wall-start-all': () => {
+    const names = wallList().filter((e) => e.status !== 'running').map((e) => e.name);
+    if (!names.length) { toast('范围内没有已停止的环境', '', 2500); return; }
+    return runOn(names, 'start');
+  },
+  'd-open-url': () => askUrls([state.drawer]),
+
+  'imp-preview': () => previewImport(),
+  'imp-run': () => runImport(),
+  'q-run': () => runQuick(),
+  'g-run': () => runGen(),
+
+  'tpl-new': () => tplForm(null),
+  'tpl-save': () => saveTemplate(),
+  'tpl-edit': (_, el) => tplForm(tplById(tplOf(el))),
+  'tpl-gen': (_, el) => openGen(tplOf(el)),
+  'tpl-one': (_, el) => openQuick({ tplId: tplOf(el) }),
+  'tpl-del': async (_, el) => {
+    const t = tplById(tplOf(el)); if (!t) return;
+    if (!(await confirmBox('删除模板', `删除模板「${t.name}」。用它创建的环境不受影响。`, '删除', true))) return;
+    try { await api('/api/templates/delete', { id: t.id }); toast('模板已删除', 'ok', 2000); } catch (e) { toast(errText(e), 'err'); }
+    await loadTemplates();
+  },
+
+  'pi-run': () => importPool(),
+  'pool-select': (_, el) => { const id = pidOf(el); el.checked ? state.poolSel.add(id) : state.poolSel.delete(id); renderPool(); },
+  'pool-select-all': (_, el) => { for (const p of poolVisible()) el.checked ? state.poolSel.add(p.id) : state.poolSel.delete(p.id); renderPool(); },
+  'pool-check': (_, el) => checkPool([pidOf(el)]),
+  'pool-check-sel': () => { if (!state.poolSel.size) { toast('先勾选代理', 'warn', 2500); return; } return checkPool([...state.poolSel]); },
+  'pool-check-new': () => {
+    const ids = state.proxies.filter((p) => !p.last_check).map((p) => p.id);
+    if (!ids.length) { toast('没有未检测的代理', '', 2500); return; }
+    return checkPool(ids);
+  },
+  'pool-use': (_, el) => openQuick({ proxyId: pidOf(el) }),
+  'pool-edit': async (_, el) => {
+    const p = state.proxies.find((x) => x.id === pidOf(el)); if (!p) return;
+    const v = await askForm('代理备注', `<div class="mono" style="margin-bottom:8px">${esc(p.display)}</div><label class="field">备注<input type="text" data-k="label" value="${esc(p.label || '')}"></label><label class="field" style="margin-top:8px">标签（逗号分隔）<input type="text" data-k="tags" value="${esc((p.tags || []).join(', '))}"></label>`, '保存');
+    if (!v) return;
+    try { await api('/api/proxies/update', { id: p.id, label: v.label, tags: splitList(v.tags) }); } catch (e) { toast(errText(e), 'err'); }
+    await loadProxies();
+  },
+  'pool-del': (_, el) => deleteProxies([pidOf(el)]),
+  'pool-del-sel': () => deleteProxies([...state.poolSel]),
+
+  'copy-pass': async (name) => { try { const p = await api('/api/envs/password', { name }); copy(p.password, '桌面密码'); } catch (e) { toast(errText(e), 'err'); } },
+  'selftest': async () => {
+    const name = state.drawer;
+    setBusy(name, '自检中');
+    toast('自检会在环境里另开一个无头浏览器，大约需要 20–60 秒', '', 4000);
+    try { state.selftest = await api('/api/envs/selftest', { name }); toast(state.selftest.ok ? '自检通过' : '自检发现不一致', state.selftest.ok ? 'ok' : 'warn'); }
+    catch (e) { state.selftest = { error: errText(e) }; }
+    finally { clearBusy(name); await refresh(); }
+  },
+  'd-check-proxy': async () => {
+    const proxy = $('#d-proxy').value.trim(); if (!proxy) { toast('先粘贴新的代理', 'warn', 2500); return; }
+    $('#d-proxy-result').innerHTML = '<p class="sub">检查中…</p>';
+    try {
+      const r = await api('/api/envs/check-proxy', { proxy });
+      const c = r.record;
+      $('#d-proxy-result').innerHTML = c.ok ? `<p class="ok">✓ ${esc(c.ip)} ${esc(c.country || '')} ${esc(c.timezone || '')} ${c.org ? '· ' + esc(c.org) : ''}</p>${(c.warnings || []).map((w) => `<p class="warn">⚠ ${esc(tr(w.code, w.message))}</p>`).join('')}`
+        : `<p class="bad">✗ ${esc(tr(c.error_code))}</p><p class="sub">${esc(c.error || '')}</p>${r.speaks_instead ? `<p class="warn">这个地址其实是 ${esc(r.speaks_instead)} 代理，把开头改成 ${esc(r.speaks_instead)}:// 再试。</p>` : ''}`;
+    } catch (e) { $('#d-proxy-result').innerHTML = `<p class="bad">${esc(errText(e))}</p>`; }
+  },
+  'd-save-proxy': async () => {
+    const name = state.drawer; const proxy = $('#d-proxy').value.trim(); if (!proxy) return;
+    const ok = await confirmBox('更换代理', `${name} 将在下次启动时使用新代理，IP 锁会锁定新的出口。\n\n注意：系统和语言在创建时已固定，换到其他国家的代理时语言不会跟着变。`, '保存');
+    if (!ok) return;
+    try { await api('/api/envs/update', { name, proxy }); toast('代理已保存，下次启动生效', 'ok'); $('#d-proxy').value = ''; $('#d-proxy-result').innerHTML = ''; }
+    catch (e) { toast('保存失败：' + errText(e), 'err'); }
+    await refresh(); loadProxies();
+  },
+  'd-reset-lock': async () => {
+    try { await api('/api/envs/update', { name: state.drawer, reset_ip_lock: true }); toast('下次检查或启动时会锁定当前出口', 'ok'); } catch (e) { toast(errText(e), 'err'); }
+    await refresh();
+  },
+  'd-save': async () => {
+    const name = state.drawer;
+    const body = { name, start_urls: lines($('#d-urls').value), tags: splitList($('#d-tags').value), group: $('#d-group').value.trim(), notes: $('#d-notes').value, listen: $('#d-listen').value, ip_lock: $('#d-lock').checked };
+    const port = parseInt($('#d-port').value, 10); if (port) body.port = port;
+    const env = envOf(name);
+    if (body.listen === '0.0.0.0' && env && env.listen !== '0.0.0.0') {
+      const ok = await confirmBox('允许局域网访问', '同一网络里的其他设备可以打开这个环境的桌面，只靠桌面密码保护。只在可信的内网里这样设置。', '允许');
+      if (!ok) return;
+    }
+    try { await api('/api/envs/update', body); toast('设置已保存，下次启动生效', 'ok'); } catch (e) { toast('保存失败：' + errText(e), 'err'); }
+    await refresh();
+  },
+  'd-delete': async () => {
+    const name = state.drawer;
+    const ok = await confirmBox('删除环境', `将删除 ${name}：容器、浏览器资料、Cookie、指纹和账号都会删除，无法恢复。`, '永久删除', true);
+    if (!ok) return;
+    setBusy(name, '删除中');
+    try { await api('/api/envs/delete', { name }); state.selected.delete(name); toast(`${name} 已删除`, 'ok'); closeAll(); } catch (e) { toast('删除失败：' + errText(e), 'err'); }
+    finally { clearBusy(name); await refresh(); loadProxies(); }
+  },
+  'acc-new': () => accountForm(null),
+  'acc-cancel': () => { $('#acc-form').innerHTML = ''; },
+  'acc-edit': (_, el) => accountForm(state.accounts.find((a) => a.id === el.closest('[data-acc]').dataset.acc)),
+  'acc-show': (_, el) => { const id = el.closest('[data-acc]').dataset.acc; state.shown.has(id) ? state.shown.delete(id) : state.shown.add(id); renderDrawer(); },
+  'acc-copy': (_, el) => { const a = state.accounts.find((x) => x.id === el.closest('[data-acc]').dataset.acc); const f = el.dataset.field; copy(a[f], { site: '网站', username: '账号', password: '密码' }[f]); },
+  'acc-copy-code': (_, el) => { const c = state.totp[el.closest('[data-acc]').dataset.acc]; if (c) copy(c.code, '验证码'); },
+  'acc-totp': async (_, el) => {
+    const id = el.closest('[data-acc]').dataset.acc;
+    try { state.totp[id] = await api('/api/envs/accounts/totp', { name: state.drawer, id }); renderDrawer(); } catch (e) { toast(errText(e), 'err'); }
+  },
+  'acc-save': async (_, el) => {
+    const account = { id: el.dataset.id || undefined, label: $('#af-label').value, site: $('#af-site').value, username: $('#af-username').value, password: $('#af-password').value, totp: $('#af-totp').value, notes: $('#af-notes').value };
+    try { await api('/api/envs/accounts/save', { name: state.drawer, account }); toast('账号已保存', 'ok', 2000); $('#acc-form').innerHTML = ''; await loadAccounts(); await refresh(); }
+    catch (e) { toast('保存失败：' + errText(e), 'err'); }
+  },
+  'acc-del': async (_, el) => {
+    const id = el.closest('[data-acc]').dataset.acc;
+    const ok = await confirmBox('删除账号', '这个账号的登录信息会从本机删除。', '删除', true);
+    if (!ok) return;
+    try { await api('/api/envs/accounts/delete', { name: state.drawer, id }); await loadAccounts(); await refresh(); } catch (e) { toast(errText(e), 'err'); }
+  },
+};
+
+document.addEventListener('click', (ev) => {
+  const el = ev.target.closest('[data-act]');
+  if (!el || el.disabled) return;
+  const fn = actions[el.dataset.act];
+  if (!fn) return;
+  if (el.tagName === 'A') ev.preventDefault();
+  Promise.resolve(fn(nameOf(el), el, ev)).catch((e) => toast(errText(e), 'err'));
+});
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape') closeAll();
+  else if (ev.key === 'Enter' && isOpen('ask') && ev.target.tagName === 'INPUT') { ev.preventDefault(); closeAsk(true); }
+});
+document.addEventListener('visibilitychange', () => { if (!document.hidden && state.view === 'wall') wallTick(); });
+$('#search').addEventListener('input', renderTable);
+$('#status-filter').addEventListener('change', renderTable);
+$('#group-filter').addEventListener('change', renderTable);
+$('#grouped').addEventListener('change', () => { localStorage.setItem('fury-console-grouped', $('#grouped').checked ? '1' : ''); renderTable(); });
+$('#imp-text').addEventListener('input', () => { state.importRows = []; renderImport(); });
+$('#q-src').addEventListener('change', syncQuickSrc);
+$('#q-tpl').addEventListener('change', applyQuickTpl);
+$('#g-onlyok').addEventListener('change', renderGenAvail);
+$('#pool-search').addEventListener('input', renderPool);
+$('#pool-filter').addEventListener('change', renderPool);
+for (const id of ['wall-scope', 'wall-cols', 'wall-mode']) $('#' + id).addEventListener('change', () => renderWall(true));
+$('#wall-every').addEventListener('change', () => { scheduleWall(); wallTick(); });
+$('#grouped').checked = !!localStorage.getItem('fury-console-grouped');
+
+if (!token) showLocked();
+else {
+  loadSystem().then(refresh);
+  loadTemplates();
+  loadProxies();
+  setInterval(() => { if (!document.hidden && !state.busy.size) refresh(); }, 10000);
+}
+</script>
+</body>
+</html>

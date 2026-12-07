@@ -2956,7 +2956,7 @@ impl Agent {
     /// `url` is absent for a profile opening with no proxy. The question is the
     /// same one and the answer is this machine — asked directly, because there
     /// is nothing in between.
-    async fn resolve_exit(
+    pub(crate) async fn resolve_exit(
         upstream: Option<crate::relay::Upstream>,
         checker_url: Option<&str>,
     ) -> anyhow::Result<ExitFacts> {

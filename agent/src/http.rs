@@ -257,13 +257,13 @@ async fn serve_on(listener: TcpListener, agent: Arc<crate::ipc::Agent>, token: S
     }
 }
 
-struct Request {
-    method: String,
-    path: String,
-    body: String,
-    origin: Option<String>,
-    host: Option<String>,
-    auth: Option<String>,
+pub(crate) struct Request {
+    pub(crate) method: String,
+    pub(crate) path: String,
+    pub(crate) body: String,
+    pub(crate) origin: Option<String>,
+    pub(crate) host: Option<String>,
+    pub(crate) auth: Option<String>,
 }
 
 async fn handle(
@@ -636,7 +636,7 @@ async fn extensions(agent: &Arc<crate::ipc::Agent>, p: &serde_json::Value) -> an
     Ok(json!({ "results": results, "skipped": skipped }))
 }
 
-async fn read_request(stream: &mut TcpStream) -> anyhow::Result<Option<Request>> {
+pub(crate) async fn read_request(stream: &mut TcpStream) -> anyhow::Result<Option<Request>> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
 
@@ -726,7 +726,7 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
 }
 
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }

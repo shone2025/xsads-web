@@ -58,6 +58,8 @@ pub struct Exit {
     /// LLC". A residential address on a datacenter ASN is the cheapest
     /// proxy-detection there is, so it is shown rather than hidden.
     pub org: Option<String>,
+    /// "lat,lng", from the same lookup as the timezone.
+    pub location: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -377,6 +379,7 @@ async fn fetch_exit(upstream: crate::relay::Upstream, checker_url: Option<&str>)
         city: geo.city,
         timezone: geo.timezone,
         org: s("org"),
+        location: geo.location,
     })
 }
 

@@ -1,0 +1,238 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright 2026 Bogdan Shapovalov and the Fury authors
+#
+# Web mode for people who will not build anything (web/installer/README.md):
+# its two images on GHCR for amd64 and arm64, and an installer per desktop
+# system attached to the release.
+#
+# The images are tagged with the release's version and labelled with it
+# (dev.fury.web.version), because that is what the agent asks for: an agent
+# pulls <registry>/fury-web-relay:<its own version>, and an image with another
+# version's label is offered as an update (agent/src/web_setup.rs).
+#
+# Each architecture is built on a machine of that architecture. Under QEMU the
+# relay's Rust build alone takes the better part of an hour.
+#
+# GHCR makes a new package private. After the first run, set both packages to
+# public (Package settings → Change visibility), or every employee's Docker has
+# to log in to pull them.
+#
+# Signing, all optional; without it the installers are unsigned:
+#   MACOS_CERTIFICATE_P12 (base64) and MACOS_CERTIFICATE_PASSWORD: a .p12 with
+#     the Developer ID Application and Developer ID Installer identities
+#   APPLE_SIGNING_IDENTITY, APPLE_INSTALLER_IDENTITY: their names
+#   FURY_NOTARY_KEY_P8 (the .p8 contents), FURY_NOTARY_KEY_ID, FURY_NOTARY_ISSUER
+
+name: web release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag, e.g. v0.8.5"
+        required: true
+
+permissions:
+  contents: write
+  packages: write
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  version:
+    name: the tag is the agent's version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      # The agent pulls the images by its own version; a tag that differs
+      # would publish images no agent asks for.
+      - run: |
+          got="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          [ "$got" = "${TAG#v}" ] || { echo "Cargo.toml says $got, the tag says ${TAG#v}"; exit 1; }
+
+  image:
+    name: fury-web-${{ matrix.image }} ${{ matrix.arch }}
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [relay, camoufox]
+        arch: [amd64, arm64]
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      # The browser image is about 8 GB unpacked, and a runner starts with
+      # about 14 GB free.
+      - name: room for the browser image
+        if: matrix.image == 'camoufox'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          docker system prune -af
+          df -h /
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: names
+        id: names
+        run: |
+          OWNER="$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
+          echo "repo=ghcr.io/$OWNER/fury-web-${{ matrix.image }}" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      # provenance off: the per-architecture tag is then one plain image,
+      # which is what `imagetools create` below combines.
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: web/${{ matrix.image }}/Dockerfile
+          platforms: linux/${{ matrix.arch }}
+          push: true
+          provenance: false
+          tags: ${{ steps.names.outputs.repo }}:${{ steps.names.outputs.version }}-${{ matrix.arch }}
+          labels: |
+            dev.fury.web.version=${{ steps.names.outputs.version }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.description=Fury web mode (${{ matrix.image }})
+            org.opencontainers.image.licenses=AGPL-3.0-or-later
+
+  manifest:
+    name: fury-web-${{ matrix.image }} for both architectures
+    needs: image
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        image: [relay, camoufox]
+    steps:
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - run: |
+          OWNER="$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
+          REPO="ghcr.io/$OWNER/fury-web-${{ matrix.image }}"
+          VER="${TAG#v}"
+          docker buildx imagetools create -t "$REPO:$VER" -t "$REPO:latest" "$REPO:$VER-amd64" "$REPO:$VER-arm64"
+          docker buildx imagetools inspect "$REPO:$VER"
+
+  windows:
+    name: Windows installer
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # The registry the agent pulls from: this repository's.
+      - name: build
+        shell: bash
+        run: |
+          OWNER="$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
+          export FURY_WEB_REGISTRY_DEFAULT="ghcr.io/$OWNER"
+          cargo build --release --locked -p fury-agent --bins
+      - name: installer
+        shell: pwsh
+        run: |
+          $ver = "$env:TAG".TrimStart('v')
+          $m = (Get-Command makensis -ErrorAction SilentlyContinue).Source
+          if (-not $m) { $m = "${env:ProgramFiles(x86)}\NSIS\makensis.exe" }
+          if (-not (Test-Path $m)) { choco install nsis -y --no-progress; $m = "${env:ProgramFiles(x86)}\NSIS\makensis.exe" }
+          $out = "$PWD\FuryWeb-Setup-$ver-x64.exe"
+          & $m -V2 "-DVERSION=$ver" "-DAGENT=$PWD\target\release\fury-agent.exe" "-DLAUNCHER=$PWD\target\release\fury-web.exe" "-DICON=$PWD\desktop\src-tauri\icons\icon.ico" "-DOUTFILE=$out" web\installer\windows\fury-web.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $hash = (Get-FileHash $out -Algorithm SHA256).Hash.ToLower()
+          "$hash  FuryWeb-Setup-$ver-x64.exe" | Out-File -Encoding ascii "$out.sha256"
+      - name: attach to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" FuryWeb-Setup-*-x64.exe FuryWeb-Setup-*-x64.exe.sha256 --clobber
+
+  macos:
+    name: macOS installer
+    needs: version
+    runs-on: macos-latest
+    env:
+      APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+      APPLE_INSTALLER_IDENTITY: ${{ secrets.APPLE_INSTALLER_IDENTITY }}
+      FURY_NOTARY_KEY_ID: ${{ secrets.FURY_NOTARY_KEY_ID }}
+      FURY_NOTARY_ISSUER: ${{ secrets.FURY_NOTARY_ISSUER }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+
+      # One package for both processors.
+      - name: universal binaries
+        run: |
+          OWNER="$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
+          export FURY_WEB_REGISTRY_DEFAULT="ghcr.io/$OWNER"
+          for t in aarch64-apple-darwin x86_64-apple-darwin; do
+            cargo build --release --locked -p fury-agent --bins --target "$t"
+          done
+          mkdir -p target/universal
+          for b in fury-agent fury-web; do
+            lipo -create -output "target/universal/$b" \
+              "target/aarch64-apple-darwin/release/$b" "target/x86_64-apple-darwin/release/$b"
+          done
+          lipo -info target/universal/fury-agent
+
+      - name: signing identities
+        env:
+          P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          P12_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          NOTARY_P8: ${{ secrets.FURY_NOTARY_KEY_P8 }}
+        run: |
+          if [ -z "$P12" ]; then echo "no certificate: the package will be unsigned"; exit 0; fi
+          kc="$RUNNER_TEMP/signing.keychain-db"
+          pw="$(uuidgen)"
+          security create-keychain -p "$pw" "$kc"
+          security set-keychain-settings -lut 3600 "$kc"
+          security unlock-keychain -p "$pw" "$kc"
+          echo "$P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$P12_PASSWORD" -T /usr/bin/codesign -T /usr/bin/productbuild
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$pw" "$kc"
+          # The existing search list, split into its paths on purpose.
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/cert.p12"
+          if [ -n "$NOTARY_P8" ]; then
+            printf '%s' "$NOTARY_P8" > "$RUNNER_TEMP/notary.p8"
+            echo "FURY_NOTARY_KEY=$RUNNER_TEMP/notary.p8" >> "$GITHUB_ENV"
+          fi
+
+      - name: installer
+        run: |
+          web/installer/macos/build.sh --version "${TAG#v}" \
+            --agent target/universal/fury-agent --launcher target/universal/fury-web --out dist
+
+      - name: attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" dist/FuryWeb-*-macos.pkg dist/FuryWeb-*-macos.pkg.sha256 --clobber

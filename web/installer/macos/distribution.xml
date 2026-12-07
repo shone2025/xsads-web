@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<installer-gui-script minSpecVersion="2">
+  <title>Fury Web</title>
+  <welcome file="welcome.html" mime-type="text/html"/>
+  <conclusion file="conclusion.html" mime-type="text/html"/>
+  <options customize="allow" require-scripts="true" hostArchitectures="arm64,x86_64"/>
+  <domains enable_localSystem="true"/>
+  <os-version min="11.0"/>
+  <choices-outline>
+    <line choice="docker"/>
+    <line choice="app"/>
+  </choices-outline>
+  <choice id="docker" title="Docker Desktop" description="没有安装 Docker Desktop 时，从 Docker 官网下载并安装（约 600 MB）。已安装时什么也不做。">
+    <pkg-ref id="dev.fury.web.docker"/>
+  </choice>
+  <choice id="app" title="Fury Web" description="控制台、桌面图标和登录时自动启动。" enabled="false" selected="true">
+    <pkg-ref id="dev.fury.web.app"/>
+  </choice>
+  <pkg-ref id="dev.fury.web.docker" version="@VERSION@">docker.pkg</pkg-ref>
+  <pkg-ref id="dev.fury.web.app" version="@VERSION@">app.pkg</pkg-ref>
+</installer-gui-script>

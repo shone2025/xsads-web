@@ -49,6 +49,10 @@ mod transfer;
 mod usage;
 mod vault;
 mod warm;
+mod web;
+mod web_console;
+mod web_pool;
+mod web_setup;
 mod farm;
 mod webstore;
 mod widevine;
@@ -103,6 +107,7 @@ async fn main() -> anyhow::Result<()> {
         }
         Some("relay") => cmd_relay(&args[1..]).await,
         Some("launch") => cmd_launch(&args[1..]).await,
+        Some("web") => web::cmd(&args[1..]).await,
         Some("check-fingerprint") => cmd_check_fingerprint(&args[1..]),
         Some("install-core") => match args.get(1) {
             Some(src) => install_core::install(std::path::Path::new(src)).map(|_| ()),
@@ -139,6 +144,27 @@ async fn main() -> anyhow::Result<()> {
                        --extension DIR     load an unpacked extension (repeatable)\n        \
                        --profile-name NAME name the window as the app does (title, taskbar)\n        \
                        --real-canvas       the machine's own canvas instead of noise\n  \
+                   fury-agent web start --name NAME --proxy URL [options]\n      \
+                     Run an environment in Docker, shown as a web page (web/README.md).\n      \
+                     A restart may leave out --proxy: the last one is kept.\n        \
+                       --os windows|macos|linux  OS it claims; fixed at creation (default windows)\n        \
+                       --engine camoufox         browser engine (default camoufox)\n        \
+                       --canvas firefox|random   canvas readback: Firefox's own noise or random (default firefox)\n        \
+                       --listen ADDR             host address of the page (default 127.0.0.1)\n        \
+                       --port N                  host port of the page (default: the first free from 3000, kept)\n        \
+                       --accept-new-ip           start although the exit is not the one the IP lock holds\n  \
+                   fury-agent web stop --name NAME\n      \
+                     Remove its containers; its data stays.\n  \
+                   fury-agent web list\n  \
+                   fury-agent web check --name NAME | --proxy URL\n      \
+                     Check a proxy step by step: reach, tunnel, exit, network, IP lock.\n  \
+                   fury-agent web console [--port N]\n      \
+                     The web console on 127.0.0.1 (default port 35100): environments,\n      \
+                     batch import, checks, logins. Prints the address to open.\n  \
+                   fury-agent web setup [--check] [--all]\n      \
+                     Start Docker Desktop and download the images web mode runs.\n  \
+                   fury-agent web open [--background] [--port N]\n      \
+                     Start the console if it is not running, then open its page.\n  \
                    fury-agent check-fingerprint <config.json>\n      \
                      Validate a fingerprint config for internal consistency.\n      \
                      Pass '-' to check the built-in sample.\n  \
