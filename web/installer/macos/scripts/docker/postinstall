@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 Bogdan Shapovalov and the Fury authors
 #
-# Docker Desktop, when the Mac does not have it: the image for this Mac's
-# processor from Docker, installed with Docker's own installer for the
-# person at the screen. Runs as root.
+# Docker Desktop for the person at the screen: install it when the Mac does not
+# have it, and repair common per-user permission issues (e.g. root-owned or
+# locked Docker.raw) so Docker Desktop starts without terminal commands.
+# Runs as root.
 #
 # --accept-license accepts the Docker Subscription Service Agreement, which the
 # package's welcome page states before anything is installed.
@@ -17,21 +18,87 @@ exec >>/var/log/fury-web-install.log 2>&1
 echo "== $(date) Docker Desktop"
 
 user="$(stat -f%Su /dev/console)"
-home="$(dscl . -read "/Users/$user" NFSHomeDirectory 2>/dev/null | awk '{print $2}')"
-if [ -d /Applications/Docker.app ] || { [ -n "$home" ] && [ -d "$home/Applications/Docker.app" ]; }; then
-  echo "already installed"
-  exit 0
-fi
 case "$user" in ""|root|loginwindow) echo "no one at the screen to install it for"; exit 0 ;; esac
+group="$(id -gn "$user" 2>/dev/null || echo staff)"
+home="$(dscl . -read "/Users/$user" NFSHomeDirectory 2>/dev/null | awk '{print $2}')"
 
-case "$(uname -m)" in arm64) arch=arm64 ;; *) arch=amd64 ;; esac
-tmp="$(mktemp -d)"
-mnt="$tmp/mnt"
-trap 'hdiutil detach "$mnt" -quiet 2>/dev/null; rm -rf "$tmp"' EXIT
+docker_app=""
+if [ -d /Applications/Docker.app ]; then
+  docker_app=/Applications/Docker.app
+elif [ -n "$home" ] && [ -d "$home/Applications/Docker.app" ]; then
+  docker_app="$home/Applications/Docker.app"
+fi
 
-echo "downloading Docker Desktop for $arch"
-curl -fL --retry 3 -o "$tmp/Docker.dmg" "https://desktop.docker.com/mac/main/$arch/Docker.dmg" || { echo "download failed"; exit 0; }
-mkdir -p "$mnt"
-hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$tmp/Docker.dmg" || { echo "cannot mount the image"; exit 0; }
-"$mnt/Docker.app/Contents/MacOS/install" --accept-license --user="$user" || echo "Docker's installer failed"
+if [ -n "$docker_app" ]; then
+  echo "already installed: $docker_app"
+else
+  case "$(uname -m)" in arm64) arch=arm64 ;; *) arch=amd64 ;; esac
+  tmp="$(mktemp -d)"
+  mnt="$tmp/mnt"
+  trap 'hdiutil detach "$mnt" -quiet 2>/dev/null; rm -rf "$tmp"' EXIT
+
+  echo "downloading Docker Desktop for $arch"
+  if curl -fL --retry 3 -o "$tmp/Docker.dmg" "https://desktop.docker.com/mac/main/$arch/Docker.dmg"; then
+    mkdir -p "$mnt"
+    if hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$tmp/Docker.dmg"; then
+      "$mnt/Docker.app/Contents/MacOS/install" --accept-license --user="$user" || echo "Docker's installer failed"
+      [ -d /Applications/Docker.app ] && docker_app=/Applications/Docker.app
+    else
+      echo "cannot mount the image"
+    fi
+  else
+    echo "download failed"
+  fi
+fi
+
+# Clear Gatekeeper quarantine so first launch does not get blocked silently.
+if [ -n "$docker_app" ]; then
+  xattr -dr com.apple.quarantine "$docker_app" 2>/dev/null || true
+fi
+
+# Repair Docker Desktop's per-user state when the daemon is not already running
+# cleanly. A prior root-run install or migration can leave Docker.raw or its
+# container directories owned by root / immutable / non-writable, causing
+# "truncate .../Docker.raw: permission denied" on startup.
+if [ -n "$home" ] && [ -d "$home" ] && [ -n "$docker_app" ]; then
+  docker_cli="$docker_app/Contents/Resources/bin/docker"
+  if [ -x "$docker_cli" ] && sudo -H -u "$user" "$docker_cli" info >/dev/null 2>&1; then
+    echo "Docker daemon already healthy for $user; skipping permission repair"
+  else
+    uid="$(id -u "$user" 2>/dev/null || true)"
+    if [ -n "$uid" ]; then
+      # Close any stuck Docker Desktop error dialog before repairing its disk state.
+      pkill -U "$uid" -f "/Applications/Docker.app" 2>/dev/null || true
+      sleep 1
+    fi
+    for dir in \
+      "$home/Library/Containers/com.docker.docker" \
+      "$home/Library/Group Containers/group.com.docker" \
+      "$home/.docker"; do
+      [ -e "$dir" ] || continue
+      echo "repairing permissions on $dir"
+      chflags -R nouchg "$dir" 2>/dev/null || true
+      chmod -RN "$dir" 2>/dev/null || true
+      chown -hR "$user:$group" "$dir" 2>/dev/null || true
+      chmod -R u+rwX "$dir" 2>/dev/null || true
+    done
+
+    raw="$home/Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw"
+    if [ -f "$raw" ]; then
+      chflags nouchg "$raw" 2>/dev/null || true
+      chmod -N "$raw" 2>/dev/null || true
+      xattr -c "$raw" 2>/dev/null || true
+      chown "$user:$group" "$raw" 2>/dev/null || true
+      chmod 644 "$raw" 2>/dev/null || true
+      if [ ! -s "$raw" ]; then
+        echo "removing empty Docker.raw so Docker Desktop creates a fresh disk"
+        rm -f "$raw"
+      elif ! sudo -H -u "$user" test -w "$raw"; then
+        echo "Docker.raw still not writable by $user; moving aside for clean recreate"
+        mv "$raw" "${raw}.bak.$(date +%s)" 2>/dev/null || rm -f "$raw"
+      fi
+    fi
+  fi
+fi
+
 exit 0

@@ -16,9 +16,14 @@ echo "== $(date) Fury Web postinstall"
 APP="/Applications/Fury Web.app"
 LABEL="dev.fury.web"
 
+# Strip Gatekeeper quarantine from the installed app bundle so future launches
+# and login-item starts are never blocked by macOS.
+xattr -dr com.apple.quarantine "$APP" 2>/dev/null || true
+
 user="$(stat -f%Su /dev/console)"
 case "$user" in ""|root|loginwindow) echo "no one at the screen; skipping the per-user part"; exit 0 ;; esac
 uid="$(id -u "$user")"
+group="$(id -gn "$user" 2>/dev/null || echo staff)"
 home="$(dscl . -read "/Users/$user" NFSHomeDirectory | awk '{print $2}')"
 [ -d "$home" ] || { echo "no home for $user"; exit 0; }
 
@@ -44,7 +49,7 @@ cat > "$plist" <<PLIST
 </dict>
 </plist>
 PLIST
-chown "$user" "$agents" "$plist"
+chown "$user:$group" "$agents" "$plist"
 chmod 0644 "$plist"
 launchctl bootout "gui/$uid/$LABEL" 2>/dev/null || true
 launchctl bootstrap "gui/$uid" "$plist" || echo "could not load $plist; it loads at the next login"
@@ -53,12 +58,12 @@ launchctl bootstrap "gui/$uid" "$plist" || echo "could not load $plist; it loads
 # for permission to control Finder, in a dialog the installer cannot answer.
 if [ -d "$home/Desktop" ]; then
   ln -sfn "$APP" "$home/Desktop/Fury Web"
-  chown -h "$user" "$home/Desktop/Fury Web"
+  chown -h "$user:$group" "$home/Desktop/Fury Web"
 fi
 
 # An upgrade replaced the agent under a console that may still be running the
 # old one; the next open starts the new one.
 pkill -U "$uid" -f "$APP/Contents/MacOS/fury-agent web console" 2>/dev/null || true
 sleep 1
-launchctl asuser "$uid" sudo -u "$user" open "$APP" || echo "could not open the console"
+launchctl asuser "$uid" sudo -H -u "$user" open "$APP" || echo "could not open the console"
 exit 0

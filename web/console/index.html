@@ -515,19 +515,22 @@ async function loadSystem() {
 // The first open after installing: Docker Desktop is started and the images
 // are downloaded without being asked, once per page load; after that the
 // buttons are there to try again.
-const setup = { data: null, timer: null, autoDocker: false, autoPull: false, wasReady: null, dockerAsked: 0 };
+const setup = { data: null, timer: null, autoDocker: false, autoPull: false, wasReady: null, wasDockerRunning: null, dockerAsked: 0 };
 
 async function loadSetup() {
   let d;
   try { d = await api('/api/setup'); } catch (e) { return; }
   setup.data = d;
+  const dk = d.docker || {};
+  if (setup.wasDockerRunning === false && dk.running) loadSystem();
+  setup.wasDockerRunning = !!dk.running;
   if (setup.wasReady === false && d.ready) { toast('环境准备完成，可以新建和启动环境了', 'ok'); loadSystem(); refresh(); }
   setup.wasReady = d.ready;
-  const dk = d.docker || {};
   if (!dk.running && dk.can_start && !setup.autoDocker) { setup.autoDocker = true; startDocker(true); }
   const pull = d.pull || {};
   if (dk.running && !d.ready && !pull.running && !pull.error && !setup.autoPull) { setup.autoPull = true; startPull(false, true); return; }
   renderSetup();
+  renderChips();
   const waiting = (!dk.running && setup.dockerAsked && Date.now() - setup.dockerAsked < 240000) || pull.running;
   clearTimeout(setup.timer);
   if (!d.ready) setup.timer = setTimeout(loadSetup, waiting ? 2000 : 15000);
@@ -560,6 +563,7 @@ function renderSetup() {
     html += starting
       ? '<p>正在等待 Docker Desktop 启动……首次启动时它会弹出窗口要求同意条款，请在弹窗里点同意。</p>'
       : '<p>Docker Desktop 没有在运行。</p>';
+    html += '<p class="sub">如果 Docker Desktop 弹出报错窗口，可直接点弹窗左下角的「Reset to factory defaults」或重新运行一次安装包自动修复权限，无需打开命令行。</p>';
     html += `<p>${dk.can_start ? '<button data-act="setup-docker" class="primary">启动 Docker</button> ' : ''}<button data-act="setup-recheck">重新检测</button></p>`;
     if (dk.error && !starting) html += `<p class="sub mono">${esc(dk.error)}</p>`;
   } else {
@@ -584,13 +588,18 @@ function renderChips() {
   const chips = [];
   if (s.error) chips.push(['bad', s.error]);
   else {
-    chips.push(s.docker ? ['ok', 'Docker ' + s.docker] : ['bad', 'Docker 不可用：' + (s.docker_error || '')]);
-    for (const i of s.images || []) if (!i.present) chips.push(['bad', '缺少镜像 ' + i.image]);
-    if (!s.sealed) chips.push(['warn', '账号未加密（本机没有系统钥匙串）']);
+    if (s.docker) {
+      chips.push(['ok', 'Docker ' + s.docker, '']);
+    } else {
+      const starting = setup.dockerAsked && Date.now() - setup.dockerAsked < 240000;
+      chips.push([starting ? 'warn' : 'bad', starting ? 'Docker 启动中…' : 'Docker 未运行', s.docker_error || '']);
+    }
+    for (const i of s.images || []) if (!i.present) chips.push(['bad', '缺少镜像 ' + i.image, '']);
+    if (!s.sealed) chips.push(['warn', '账号未加密（本机没有系统钥匙串）', '']);
   }
   const running = state.envs.filter((e) => e.status === 'running').length;
-  chips.push(['', `环境 ${state.envs.length} · 运行中 ${running}`]);
-  $('#chips').innerHTML = chips.map(([k, t]) => `<span class="chip ${k}">${esc(t)}</span>`).join('');
+  chips.push(['', `环境 ${state.envs.length} · 运行中 ${running}`, '']);
+  $('#chips').innerHTML = chips.map(([k, t, tip]) => `<span class="chip ${k}"${tip ? ` title="${esc(tip)}"` : ''}>${esc(t)}</span>`).join('');
 }
 
 function groups() {

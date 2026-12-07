@@ -11,7 +11,7 @@
     <line choice="docker"/>
     <line choice="app"/>
   </choices-outline>
-  <choice id="docker" title="Docker Desktop" description="没有安装 Docker Desktop 时，从 Docker 官网下载并安装（约 600 MB）。已安装时什么也不做。">
+  <choice id="docker" title="Docker Desktop" description="没有安装 Docker Desktop 时，从 Docker 官网下载并安装（约 600 MB）；已安装时自动检查并修复权限。">
     <pkg-ref id="dev.fury.web.docker"/>
   </choice>
   <choice id="app" title="Fury Web" description="控制台、桌面图标和登录时自动启动。" enabled="false" selected="true">
