@@ -15,12 +15,14 @@ COPY shared-rs ./shared-rs
 COPY shared ./shared
 COPY platform-rs ./platform-rs
 COPY agent ./agent
-# relay.rs include_str!s the probe page out of here.
+# relay.rs include_str!s the probe page out of here, and web_console.rs
+# include_str!s the console page out of web/console.
 COPY tools/detect-suite ./tools/detect-suite
+COPY web/console ./web/console
 # The repository's member list names the desktop shell and the detect suite,
 # which are not sent, and cargo refuses a member it cannot find.
 RUN sed -i 's|^members = .*|members = ["agent", "shared-rs", "platform-rs"]|' Cargo.toml \
- && cargo build --release -p fury-agent
+ && cargo build --release -p fury-agent --bin fury-agent
 
 FROM debian:bookworm-slim
 RUN apt-get update \
