@@ -455,6 +455,7 @@ async fn route(st: &State, method: &str, path: &str, p: Value) -> anyhow::Result
                 p.get("text").and_then(Value::as_str).unwrap_or(""),
                 str_of(&p, "label").unwrap_or(""),
                 &strings_of(&p, "tags").unwrap_or_default(),
+                str_of(&p, "default_scheme"),
             );
             crate::web_pool::write_pool(&pool)?;
             Ok(serde_json::to_value(r)?)
@@ -464,11 +465,43 @@ async fn route(st: &State, method: &str, path: &str, p: Value) -> anyhow::Result
             let id = str_of(&p, "id").ok_or_else(|| anyhow::anyhow!("id is required"))?;
             let _files = lock_files(st);
             let mut pool = crate::web_pool::read_pool()?;
+            let current_url = pool
+                .proxies
+                .iter()
+                .find(|x| x.id == id)
+                .map(|x| x.url.clone())
+                .ok_or_else(|| anyhow::anyhow!("no such proxy in the pool"))?;
+            let next_url = if let Some(scheme) = str_of(&p, "scheme") {
+                anyhow::ensure!(
+                    matches!(scheme, "http" | "https" | "socks5"),
+                    "unsupported proxy scheme {scheme:?}"
+                );
+                let assigned = crate::web_pool::assignments()?;
+                anyhow::ensure!(
+                    !assigned.contains_key(&current_url),
+                    "proxy is already assigned to an environment"
+                );
+                let candidate = web::with_scheme(&current_url, scheme);
+                crate::parse_upstream(&candidate)?;
+                anyhow::ensure!(
+                    !pool.proxies.iter().any(|x| x.id != id && x.url == candidate),
+                    "that proxy address is already in the pool"
+                );
+                Some(candidate)
+            } else {
+                None
+            };
             let entry = pool
                 .proxies
                 .iter_mut()
                 .find(|x| x.id == id)
                 .ok_or_else(|| anyhow::anyhow!("no such proxy in the pool"))?;
+            if let Some(u) = next_url {
+                if u != entry.url {
+                    entry.url = u;
+                    entry.last_check = None;
+                }
+            }
             if let Some(l) = p.get("label").and_then(Value::as_str) {
                 entry.label = l.trim().to_string();
             }

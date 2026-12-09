@@ -673,7 +673,10 @@ fn hung_up(e: &io::Error) -> bool {
 /// would be a second place to keep in step.
 async fn connect_upstream(host: &str, port: u16) -> Result<TcpStream, RelayError> {
     match tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect((host, port))).await {
-        Ok(Ok(s)) => Ok(s),
+        Ok(Ok(s)) => {
+            let _ = s.set_nodelay(true);
+            Ok(s)
+        }
         Ok(Err(e)) => Err(RelayError::UpstreamUnreachable(e)),
         Err(_) => Err(RelayError::UpstreamUnreachable(io::Error::new(
             io::ErrorKind::TimedOut,
@@ -1156,7 +1159,7 @@ async fn http_connect<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
         return Err(e.into());
     }
 
-    let (head, _) = match read_request_head(s).await {
+    let (head, complete) = match read_proxy_response_head(s).await {
         Ok(v) => v,
         Err(RelayError::Io(e)) if hung_up(&e) => return Err(wrong_http()),
         // A SOCKS5 server reads the `C` of CONNECT as a version byte it does
@@ -1178,12 +1181,45 @@ async fn http_connect<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
         .unwrap_or(0);
 
     match status {
-        200..=299 => Ok(()),
+        200..=299 if complete => Ok(()),
+        200..=299 => Err(wrong_http()),
         407 => Err(RelayError::AuthRejected),
         _ => Err(RelayError::ConnectRejected {
             target: format!("{host}:{port}"),
             reason: format!("HTTP {status}"),
         }),
+    }
+}
+
+/// Read an upstream HTTP proxy's response head.
+///
+/// Unlike a browser request, some HTTP proxies (e.g. Thordata) terminate
+/// headers with bare LF (`\n\n`) or close immediately after sending an error
+/// status line without a trailing blank line. Return `complete = false` on
+/// early EOF when an `HTTP/` status line already arrived so 407 / 5xx errors
+/// are still reported accurately instead of being misclassified as a wrong
+/// protocol.
+async fn read_proxy_response_head<S: tokio::io::AsyncRead + Unpin>(
+    s: &mut S,
+) -> Result<(String, bool), RelayError> {
+    let mut buf = Vec::with_capacity(2048);
+    let mut chunk = [0u8; 1024];
+    loop {
+        let n = s.read(&mut chunk).await?;
+        if n == 0 {
+            if buf.starts_with(b"HTTP/") {
+                return Ok((String::from_utf8_lossy(&buf).into_owned(), false));
+            }
+            return Err(RelayError::BadRequest);
+        }
+        buf.extend_from_slice(&chunk[..n]);
+
+        if let Some(pos) = find_headers_end(&buf) {
+            return Ok((String::from_utf8_lossy(&buf[..pos]).into_owned(), true));
+        }
+        if buf.len() > 64 * 1024 {
+            return Err(RelayError::BadRequest);
+        }
     }
 }
 
@@ -1215,8 +1251,23 @@ async fn read_request_head<S: tokio::io::AsyncRead + Unpin>(s: &mut S) -> Result
     }
 }
 
+/// Find the end of an HTTP header block, accepting both standard CRLF
+/// (`\r\n\r\n`) and bare LF (`\n\n`, RFC 9112 §2.2), as used by several
+/// upstream proxy gateways.
 fn find_headers_end(buf: &[u8]) -> Option<usize> {
-    buf.windows(4).position(|w| w == b"\r\n\r\n").map(|p| p + 4)
+    let mut i = 0;
+    while i < buf.len() {
+        if buf[i] == b'\n' {
+            if i + 1 < buf.len() && buf[i + 1] == b'\n' {
+                return Some(i + 2);
+            }
+            if i + 2 < buf.len() && buf[i + 1] == b'\r' && buf[i + 2] == b'\n' {
+                return Some(i + 3);
+            }
+        }
+        i += 1;
+    }
+    None
 }
 
 /// Minimal HTML escaping for the one value the start page interpolates.
@@ -1354,7 +1405,7 @@ async fn dial_loopback(host: &str, port: u16) -> Result<Conn, RelayError> {
 /// The request head with `Connection: close` in place of whatever it had.
 fn connection_close(head: &str) -> String {
     let mut out = String::with_capacity(head.len() + 20);
-    for (i, line) in head.split("\r\n").enumerate() {
+    for (i, line) in head.lines().enumerate() {
         if line.is_empty() {
             continue;
         }
@@ -2390,7 +2441,28 @@ mod tests {
     #[test]
     fn finds_end_of_headers() {
         assert_eq!(find_headers_end(b"GET / HTTP/1.1\r\n\r\nbody"), Some(18));
+        assert_eq!(find_headers_end(b"HTTP/1.1 200 OK\n\nbody"), Some(17));
+        assert_eq!(find_headers_end(b"HTTP/1.1 407 Auth\nContent-Type: text/plain\n\nerr"), Some(44));
         assert_eq!(find_headers_end(b"GET / HTTP/1.1\r\n"), None);
+        assert_eq!(find_headers_end(b"GET / HTTP/1.1\n"), None);
+    }
+
+    #[tokio::test]
+    async fn http_proxy_with_bare_lf_headers_works_and_classifies_407() {
+        let (host, port) = fake_proxy(b"HTTP/1.1 200 Connection Established\n\n", false).await;
+        let relay = Relay::new(Upstream::Http { host, port, auth: None, tls: false });
+        assert!(relay.dial("example.com", 443).await.is_ok());
+
+        let (host, port) = fake_proxy(
+            b"HTTP/1.1 407 Proxy Authentication Required \nContent-Type: text/plain; charset=utf-8\n\nerrorMsg: require auth",
+            false,
+        )
+        .await;
+        let relay = Relay::new(Upstream::Http { host, port, auth: None, tls: false });
+        match relay.dial("example.com", 443).await.map(|_| ()) {
+            Err(RelayError::AuthRejected) => {}
+            other => panic!("expected AuthRejected, got {other:?}"),
+        }
     }
 
     #[test]

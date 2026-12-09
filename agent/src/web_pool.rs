@@ -150,18 +150,44 @@ pub struct LineError {
 /// One proxy per line, in any shape the import dialog reads; `----` and what
 /// follows it (a login on an import line) is left out. A proxy already in the
 /// pool, or twice in the block, is counted, not added.
-pub fn add_lines(pool: &mut Pool, text: &str, label: &str, tags: &[String]) -> Added {
+pub fn add_lines(
+    pool: &mut Pool,
+    text: &str,
+    label: &str,
+    tags: &[String],
+    default_scheme: Option<&str>,
+) -> Added {
     let mut out = Added {
         added: 0,
         duplicates: Vec::new(),
         errors: Vec::new(),
     };
+    let default_scheme = default_scheme
+        .map(str::trim)
+        .filter(|s| matches!(*s, "http" | "https" | "socks5"));
     for (i, raw) in text.lines().enumerate() {
         let line = raw.split("----").next().unwrap_or("").trim();
         if line.is_empty() || line.starts_with('#') || line.starts_with("//") {
             continue;
         }
-        match web::normalise_proxy(line) {
+        let has_explicit_scheme = line.contains("://")
+            || line
+                .split_once([' ', '\t', ':'])
+                .is_some_and(|(head, _)| {
+                    matches!(
+                        head.to_ascii_lowercase().as_str(),
+                        "http" | "https" | "socks5" | "socks5h" | "socks" | "wireguard" | "mihomo"
+                    )
+                });
+        let normalised = web::normalise_proxy(line).map(|url| {
+            if !has_explicit_scheme {
+                if let Some(scheme) = default_scheme {
+                    return web::with_scheme(&url, scheme);
+                }
+            }
+            url
+        });
+        match normalised {
             Ok(url) => {
                 if pool.proxies.iter().any(|p| p.url == url) {
                     out.duplicates.push(i + 1);
@@ -222,6 +248,7 @@ mod tests {
             "# c\n1.2.3.4:8000:u:p\nbad\n1.2.3.4:8000:u:p----alice----pw\nsocks5://u:p@5.6.7.8:1080\n",
             "us",
             &["a".into()],
+            None,
         );
         assert_eq!(r.added, 2);
         assert_eq!(r.duplicates, vec![4]);
@@ -229,9 +256,19 @@ mod tests {
         assert_eq!(r.errors[0].line, 3);
         assert_eq!(pool.proxies[0].url, "http://u:p@1.2.3.4:8000");
         assert_eq!(pool.proxies[0].label, "us");
-        let again = add_lines(&mut pool, "1.2.3.4:8000:u:p", "", &[]);
+        let again = add_lines(&mut pool, "1.2.3.4:8000:u:p", "", &[], None);
         assert_eq!(again.added, 0);
         assert_eq!(again.duplicates, vec![1]);
+        let r2 = add_lines(
+            &mut pool,
+            "9.9.9.9:5555:u:p\nhttp://u:p@8.8.8.8:8080\n",
+            "",
+            &[],
+            Some("socks5"),
+        );
+        assert_eq!(r2.added, 2);
+        assert_eq!(pool.proxies[2].url, "socks5://u:p@9.9.9.9:5555");
+        assert_eq!(pool.proxies[3].url, "http://u:p@8.8.8.8:8080");
     }
 
     #[test]

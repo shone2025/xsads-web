@@ -54,11 +54,19 @@ a.link { color:var(--blue); text-decoration:none; margin-right:6px; }
 .modal.narrow { width:min(480px,94vw); top:18vh; z-index:31; }
 .modal.live { width:97vw; top:1.5vh; height:97vh; max-height:none; padding:8px 10px 10px; flex-direction:column; gap:6px; }
 .modal.live.open { display:flex; }
-#live-body { flex:1; min-height:0; background:#111; border-radius:6px; overflow:hidden; display:flex; align-items:center; justify-content:center; color:#ddd; }
+.live-stage { flex:1; min-height:0; display:flex; gap:8px; overflow:hidden; }
+#live-body { flex:1; min-width:0; min-height:0; background:#111; border-radius:6px; overflow:hidden; display:flex; align-items:center; justify-content:center; color:#ddd; }
 #live-body iframe { width:100%; height:100%; border:0; background:#111; }
+#live-drawer-slot { display:none; width:min(460px,44vw); min-width:300px; min-height:0; overflow:auto; background:var(--card); border:1px solid var(--line); border-radius:6px; }
+#live.with-drawer #live-drawer-slot { display:block; }
 .drawer { position:fixed; right:0; top:0; bottom:0; width:min(620px,96vw); background:var(--card); border-left:1px solid var(--line); box-shadow:-10px 0 30px rgba(0,0,0,.08); overflow:auto; padding:16px 20px 40px; transform:translateX(105%); transition:transform .15s; z-index:21; }
 .drawer.open { transform:none; }
+.drawer.docked { position:static; width:auto; height:100%; transform:none; border-left:0; box-shadow:none; padding:12px 14px 28px; z-index:auto; }
+.drawer.tile-docked { position:absolute; inset:0; width:auto; height:auto; transform:none; border-left:0; box-shadow:none; padding:10px 12px 18px; z-index:4; background:var(--card); color:var(--ink); overflow:auto; cursor:auto; text-align:left; }
+.tile.has-drawer .screen { min-height:320px; }
 .drawer h2 { margin:0; font-size:17px; } .drawer h3 { font-size:13px; margin:20px 0 8px; color:var(--sub); border-top:1px solid var(--line); padding-top:14px; }
+.drawer.tile-docked h2 { font-size:15px; } .drawer.tile-docked h3 { margin:12px 0 6px; padding-top:10px; }
+.drawer.tile-docked .kv { grid-template-columns:82px 1fr; font-size:12px; }
 .kv { display:grid; grid-template-columns:110px 1fr; gap:4px 10px; font-size:13px; } .kv div:nth-child(odd) { color:var(--sub); }
 .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:6px 0; }
 .row label { color:var(--sub); font-size:13px; }
@@ -174,6 +182,7 @@ a.link { color:var(--blue); text-decoration:none; margin-right:6px; }
     <span class="sub" id="pool-count"></span>
     <button data-act="pool-check-sel">检测选中</button>
     <button data-act="pool-check-new">检测全部未检测的</button>
+    <button data-act="pool-switch-sel">切换协议</button>
     <button class="danger" data-act="pool-del-sel">删除选中</button>
   </div>
   <div class="hint">代理池里的代理用于新建环境、按模板批量生成和批量换代理。「已分配」表示有环境正在用它（按环境自己的代理判断）。一个代理只分配给一个环境，环境之间才不会共用出口 IP。</div>
@@ -277,6 +286,7 @@ a.link { color:var(--blue); text-decoration:none; margin-right:6px; }
   <div class="hint">每行一个代理，格式同批量导入。已经在池里的会跳过。导入后可以先批量检测，再用于新建环境。</div>
   <textarea id="pi-text" rows="8" placeholder="1.2.3.4:8000:user:pass&#10;socks5://user:pass@5.6.7.8:1080"></textarea>
   <div class="grid2">
+    <label>无前缀时默认协议<select id="pi-scheme"><option value="">自动（默认 HTTP，检测时自动纠偏）</option><option value="socks5">SOCKS5</option><option value="http">HTTP</option></select></label>
     <label>备注（可选）<input type="text" id="pi-label" placeholder="例如 供应商A 美国住宅"></label>
     <label>标签（逗号分隔）<input type="text" id="pi-tags"></label>
   </div>
@@ -326,10 +336,13 @@ a.link { color:var(--blue); text-decoration:none; margin-right:6px; }
     <button class="small" data-act="live-next" title="下一个">→</button>
     <button class="small" data-act="live-url">打开网址</button>
     <button class="small" data-act="live-tab">新标签打开</button>
-    <button class="small" data-act="live-details">详情</button>
-    <button class="small" data-act="close-all">关闭</button>
+    <button class="small" data-act="live-details" id="live-details-btn">详情</button>
+    <button class="small" data-act="close-live">关闭</button>
   </div>
-  <div id="live-body"></div>
+  <div class="live-stage">
+    <div id="live-body"></div>
+    <div id="live-drawer-slot"></div>
+  </div>
 </section>
 
 <section class="modal narrow" id="ask">
@@ -456,21 +469,59 @@ async function pool(items, conc, job) {
 // ---------- layers ----------
 const LAYERS = ['import', 'quick', 'gen', 'tpl', 'pool-import', 'live', 'drawer'];
 const isOpen = (id) => $('#' + id).classList.contains('open');
+function drawerMode() {
+  const d = $('#drawer');
+  if (d.classList.contains('docked')) return 'live';
+  if (d.classList.contains('tile-docked')) return 'tile';
+  return 'float';
+}
+function undockDrawer() {
+  const d = $('#drawer');
+  d.classList.remove('docked', 'tile-docked');
+  $('#live').classList.remove('with-drawer');
+  const btn = $('#live-details-btn'); if (btn) btn.classList.remove('primary');
+  for (const t of $$('#wall .tile.has-drawer')) t.classList.remove('has-drawer');
+  for (const b of $$('#wall .tile button[data-act="details"].primary')) b.classList.remove('primary');
+  if (d.parentElement !== document.body) document.body.insertBefore(d, $('#toasts'));
+}
+function dockDrawerInLive() {
+  undockDrawer();
+  const d = $('#drawer');
+  $('#live-drawer-slot').appendChild(d);
+  d.classList.add('docked');
+  $('#live').classList.add('with-drawer');
+  const btn = $('#live-details-btn'); if (btn) btn.classList.add('primary');
+}
+function dockDrawerInTile(name) {
+  const tile = $(`#wall .tile[data-name="${CSS.escape(name)}"]`);
+  const screen = tile && $('.screen', tile);
+  if (!screen) return false;
+  undockDrawer();
+  const d = $('#drawer');
+  screen.appendChild(d);
+  d.classList.add('tile-docked');
+  tile.classList.add('has-drawer');
+  const btn = $('button[data-act="details"]', tile); if (btn) btn.classList.add('primary');
+  return true;
+}
 function syncOverlay() {
   const top = isOpen('confirm') || isOpen('ask');
-  $('#overlay').classList.toggle('open', top || LAYERS.some(isOpen));
+  const modalOpen = LAYERS.some((id) => isOpen(id) && !(id === 'drawer' && drawerMode() === 'tile'));
+  $('#overlay').classList.toggle('open', top || modalOpen);
   $('#overlay').classList.toggle('confirming', top);
 }
 function openLayer(id) { $('#' + id).classList.add('open'); syncOverlay(); }
 function closeLayer(id) {
+  if (id === 'live' && isOpen('drawer') && drawerMode() === 'live') closeLayer('drawer');
   $('#' + id).classList.remove('open');
   if (id === 'live') { $('#live-body').innerHTML = ''; state.live = null; }
-  if (id === 'drawer') state.drawer = null;
+  if (id === 'drawer') { state.drawer = null; undockDrawer(); }
   syncOverlay();
 }
 function closeAll() {
   if (isOpen('confirm')) { closeConfirm(false); return; }
   if (isOpen('ask')) { closeAsk(false); return; }
+  if (isOpen('drawer') && isOpen('live') && drawerMode() === 'live') { closeLayer('drawer'); return; }
   for (const id of LAYERS) if (isOpen(id)) closeLayer(id);
 }
 
@@ -660,7 +711,7 @@ function statusBadge(e) {
 function checkCell(c) {
   if (!c) return '<span class="sub">未检查</span>';
   const w = (c.warnings || []).length;
-  const head = c.ok ? `<span class="ok">✓ 通过</span>` : `<span class="bad">✗ ${esc(tr(c.error_code, '失败'))}</span>`;
+  const head = c.ok ? `<span class="ok">✓ 通过</span>` : `<span class="bad" title="${esc(c.error || '')}">✗ ${esc(tr(c.error_code, '失败'))}</span>`;
   return head + (w ? ` <span class="warn" title="${esc((c.warnings || []).map((x) => tr(x.code, x.message)).join('\n'))}">⚠ ${w}</span>` : '') +
     `<div class="sub">${esc(ago(c.at))}${c.org ? ' · ' + esc(c.org) : ''}</div>`;
 }
@@ -953,8 +1004,17 @@ async function bulk(kind, names = [...state.selected]) {
 }
 
 // ---------- drawer ----------
-async function openDrawer(name) {
+async function openDrawer(name, dock = 'auto') {
   state.drawer = name; state.accounts = []; state.shown = new Set(); state.lastSteps = null; state.selftest = null; state.totp = {};
+  let mode = dock;
+  if (mode === 'auto') {
+    if (isOpen('live') && state.live && state.live.name === name) mode = 'live';
+    else if (state.view === 'wall' && !isOpen('live')) mode = 'tile';
+    else mode = 'float';
+  }
+  if (mode === 'live') dockDrawerInLive();
+  else if (mode === 'tile') { if (!dockDrawerInTile(name)) undockDrawer(); }
+  else undockDrawer();
   openLayer('drawer');
   renderDrawer();
   await loadAccounts();
@@ -969,7 +1029,7 @@ async function loadAccounts() {
 
 function renderDrawer() {
   const e = envOf(state.drawer);
-  if (!e) { $('#drawer').innerHTML = '<p class="sub">该环境已不存在。</p><button data-act="close-all">关闭</button>'; return; }
+  if (!e) { $('#drawer').innerHTML = '<p class="sub">该环境已不存在。</p><button data-act="close-drawer">关闭</button>'; return; }
   const busy = state.busy.has(e.name);
   const running = e.status === 'running';
   const c = e.last_check;
@@ -982,10 +1042,12 @@ function renderDrawer() {
       <div>WebGL</div><div>${esc(st.seen.webglVendor)} / ${esc(st.seen.webglRenderer)}</div><div>Canvas 哈希</div><div class="mono">${esc(st.seen.canvas)}</div><div>硬件</div><div>${esc(st.seen.cores)} 核${st.seen.memory ? ' · ' + esc(st.seen.memory) + ' GB' : ''}</div></div>`) : '';
   const accounts = state.accounts.map((a) => accountCard(a)).join('') || '<p class="sub">还没有账号。</p>';
   const older = running && !(e.features || []).length ? '<p class="hint warn">这个环境是用旧镜像启动的：重启后才能在控制台里显示画面和打开网址。</p>' : '';
+  const mode = drawerMode();
+  const closeLabel = mode === 'live' ? '收起详情' : mode === 'tile' ? '返回画面' : '关闭';
   $('#drawer').innerHTML = `
-    <div class="row" style="justify-content:space-between"><h2>${esc(e.name)} ${statusBadge(e)}</h2><button data-act="close-all">关闭</button></div>
+    <div class="row" style="justify-content:space-between"><h2>${esc(e.name)} ${statusBadge(e)}</h2><button class="small" data-act="close-drawer">${closeLabel}</button></div>
     <div class="row">
-      <button class="primary" data-act="live" data-name="${esc(e.name)}" ${running && !busy ? '' : 'disabled'}>查看画面</button>
+      ${mode === 'live' ? '' : `<button class="primary" data-act="live" data-name="${esc(e.name)}" ${running && !busy ? '' : 'disabled'}>${mode === 'tile' ? '放大操作' : '查看画面'}</button>`}
       <button data-act="open" data-name="${esc(e.name)}" ${running && !busy ? '' : 'disabled'}>新标签打开</button>
       <button data-act="d-open-url" ${can(e, 'open') && !busy ? '' : 'disabled'}>打开网址</button>
       ${running ? `<button data-act="stop" data-name="${esc(e.name)}" ${busy ? 'disabled' : ''}>停止</button>` : `<button data-act="start" data-name="${esc(e.name)}" ${busy ? 'disabled' : ''}>启动</button>`}
@@ -1400,7 +1462,8 @@ async function importPool() {
   if (!text.trim()) { toast('先粘贴代理', 'warn', 2500); return; }
   try {
     const before = new Set(state.proxies.map((p) => p.id));
-    const r = await api('/api/proxies/import', { text, label: $('#pi-label').value.trim(), tags: splitList($('#pi-tags').value) });
+    const default_scheme = $('#pi-scheme').value || undefined;
+    const r = await api('/api/proxies/import', { text, label: $('#pi-label').value.trim(), tags: splitList($('#pi-tags').value), default_scheme });
     $('#pi-status').textContent = `新增 ${r.added} 个，重复 ${r.duplicates.length} 个，格式错误 ${r.errors.length} 个` + (r.errors.length ? `（第 ${r.errors.map((e) => e.line).join('、')} 行）` : '');
     toast(`代理池新增 ${r.added} 个`, r.errors.length ? 'warn' : 'ok');
     await loadProxies();
@@ -1435,9 +1498,15 @@ function renderWall(force = false) {
   $('#wall-count').textContent = `${list.length} 个环境，运行中 ${running.length}`;
   $('#wall-hint').textContent = mode === 'live' ? (running.length > LIVE_TILE_CAP ? `实时画面最多同时显示 ${LIVE_TILE_CAP} 个，其余显示截图。` : '实时画面可以直接点进去操作；每个画面都是一路远程桌面连接，数量多时较占资源。') : '截图模式只定时抓取画面，点击画面打开可操作的实时窗口。';
   if (!force && key === wall.key) { updateStamps(); return; }
+  const tileDrawer = isOpen('drawer') && drawerMode() === 'tile' ? state.drawer : null;
+  if (tileDrawer) undockDrawer();
   wall.key = key;
   $('#wall').style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
-  if (!list.length) { $('#wall').innerHTML = '<div class="empty" style="grid-column:1/-1">这个范围里没有环境。</div>'; return; }
+  if (!list.length) {
+    if (tileDrawer) closeLayer('drawer');
+    $('#wall').innerHTML = '<div class="empty" style="grid-column:1/-1">这个范围里没有环境。</div>';
+    return;
+  }
   let live = 0;
   $('#wall').innerHTML = list.map((e) => {
     const on = e.status === 'running';
@@ -1459,6 +1528,14 @@ function renderWall(force = false) {
   }).join('');
   for (const f of $$('#wall iframe[data-live]')) {
     viewUrl(f.dataset.live).then((u) => { f.src = u; }).catch((err) => { f.replaceWith(Object.assign(document.createElement('span'), { textContent: errText(err) })); });
+  }
+  if (tileDrawer) {
+    if (list.some((e) => e.name === tileDrawer) && dockDrawerInTile(tileDrawer)) {
+      renderDrawer();
+      syncOverlay();
+    } else {
+      closeLayer('drawer');
+    }
   }
   updateStamps();
   wallTick();
@@ -1535,12 +1612,16 @@ function liveStep(d) {
   if (!state.live) return;
   const l = state.live.list.filter((n) => (envOf(n) || {}).status === 'running');
   if (l.length < 2) return;
+  const keepDrawer = isOpen('drawer') && drawerMode() === 'live';
   const i = l.indexOf(state.live.name);
-  openLive(l[(i + d + l.length) % l.length], state.live.list);
+  const next = l[(i + d + l.length) % l.length];
+  openLive(next, state.live.list);
+  if (keepDrawer) openDrawer(next, 'live');
 }
 
 // ---------- views ----------
 function setView(v) {
+  if (state.view === 'wall' && v !== 'wall' && isOpen('drawer') && drawerMode() === 'tile') closeLayer('drawer');
   state.view = v;
   for (const b of $$('#tabs button')) b.classList.toggle('on', b.dataset.v === v);
   for (const s of ['envs', 'wall', 'proxies', 'templates']) $('#view-' + s).hidden = s !== v;
@@ -1583,6 +1664,8 @@ const actions = {
   'open-import': () => { openLayer('import'); $('#imp-text').focus(); },
   'open-pool-import': () => { $('#pi-status').textContent = ''; openLayer('pool-import'); $('#pi-text').focus(); },
   'close-all': () => closeAll(),
+  'close-drawer': () => closeLayer('drawer'),
+  'close-live': () => closeLayer('live'),
   'confirm-yes': () => closeConfirm(true),
   'confirm-no': () => closeConfirm(false),
   'ask-yes': () => closeAsk(true),
@@ -1605,17 +1688,42 @@ const actions = {
     return bulk(k, names);
   },
 
-  'details': (name, _, ev) => { ev.preventDefault(); if (isOpen('live')) closeLayer('live'); openDrawer(name); },
+  'details': (name, _, ev) => {
+    ev.preventDefault();
+    if (isOpen('live')) {
+      if (state.live && state.live.name === name) {
+        if (isOpen('drawer') && drawerMode() === 'live') closeLayer('drawer');
+        else openDrawer(name, 'live');
+        return;
+      }
+      closeLayer('live');
+    }
+    if (state.view === 'wall' && !isOpen('live')) {
+      if (isOpen('drawer') && state.drawer === name && drawerMode() === 'tile') { closeLayer('drawer'); return; }
+      openDrawer(name, 'tile');
+      return;
+    }
+    openDrawer(name, 'float');
+  },
   'start': (name) => startEnv(name),
   'stop': (name) => stopEnv(name),
   'check': (name) => checkEnv(name),
   'open': (name) => openEnv(name),
-  'live': (name) => { if (isOpen('drawer')) closeLayer('drawer'); openLive(name); },
+  'live': (name) => {
+    const keepInLive = isOpen('drawer') && state.drawer === name && drawerMode() === 'tile';
+    if (isOpen('drawer')) closeLayer('drawer');
+    openLive(name);
+    if (keepInLive) openDrawer(name, 'live');
+  },
   'live-prev': () => liveStep(-1),
   'live-next': () => liveStep(1),
   'live-url': () => state.live && askUrls([state.live.name]),
   'live-tab': () => state.live && openEnv(state.live.name),
-  'live-details': () => { const n = state.live && state.live.name; closeLayer('live'); if (n) openDrawer(n); },
+  'live-details': () => {
+    const n = state.live && state.live.name; if (!n) return;
+    if (isOpen('drawer') && state.drawer === n && drawerMode() === 'live') closeLayer('drawer');
+    else openDrawer(n, 'live');
+  },
   'live-restart': async () => {
     const n = state.live && state.live.name; if (!n) return;
     $('#live-body').innerHTML = '<div>重启中…</div>';
@@ -1659,10 +1767,32 @@ const actions = {
   'pool-use': (_, el) => openQuick({ proxyId: pidOf(el) }),
   'pool-edit': async (_, el) => {
     const p = state.proxies.find((x) => x.id === pidOf(el)); if (!p) return;
-    const v = await askForm('代理备注', `<div class="mono" style="margin-bottom:8px">${esc(p.display)}</div><label class="field">备注<input type="text" data-k="label" value="${esc(p.label || '')}"></label><label class="field" style="margin-top:8px">标签（逗号分隔）<input type="text" data-k="tags" value="${esc((p.tags || []).join(', '))}"></label>`, '保存');
+    const curScheme = (p.display.split('://')[0] || '').toLowerCase();
+    const canScheme = !p.assigned.length && ['http', 'https', 'socks5'].includes(curScheme);
+    const schemeField = canScheme
+      ? `<label class="field" style="margin-bottom:8px">协议<select data-k="scheme"><option value="http" ${curScheme === 'http' ? 'selected' : ''}>http://</option><option value="socks5" ${curScheme === 'socks5' ? 'selected' : ''}>socks5://</option><option value="https" ${curScheme === 'https' ? 'selected' : ''}>https://</option></select></label>`
+      : '';
+    const v = await askForm('编辑代理', `<div class="mono" style="margin-bottom:8px">${esc(p.display)}</div>${schemeField}<label class="field">备注<input type="text" data-k="label" value="${esc(p.label || '')}"></label><label class="field" style="margin-top:8px">标签（逗号分隔）<input type="text" data-k="tags" value="${esc((p.tags || []).join(', '))}"></label>`, '保存');
     if (!v) return;
-    try { await api('/api/proxies/update', { id: p.id, label: v.label, tags: splitList(v.tags) }); } catch (e) { toast(errText(e), 'err'); }
+    const body = { id: p.id, label: v.label, tags: splitList(v.tags) };
+    if (canScheme && v.scheme && v.scheme !== curScheme) body.scheme = v.scheme;
+    try { await api('/api/proxies/update', body); } catch (e) { toast(errText(e), 'err'); }
     await loadProxies();
+  },
+  'pool-switch-sel': async () => {
+    const ids = [...state.poolSel];
+    if (!ids.length) { toast('先勾选代理', 'warn', 2500); return; }
+    const v = await askForm(`批量切换 ${ids.length} 个代理的协议`, `<label class="field">改为协议<select data-k="scheme"><option value="socks5">socks5://</option><option value="http">http://</option><option value="https">https://</option></select></label><label class="row" style="margin-top:10px"><input type="checkbox" data-k="check" checked> 切换后立即检测</label><div class="hint">已分配给环境的代理会被自动跳过。</div>`, '切换');
+    if (!v) return;
+    let changed = 0; const changedIds = [];
+    for (const id of ids) {
+      const p = state.proxies.find((x) => x.id === id);
+      if (!p || p.assigned.length) continue;
+      try { await api('/api/proxies/update', { id, scheme: v.scheme }); changed++; changedIds.push(id); } catch (e) { /* duplicate or unsupported */ }
+    }
+    await loadProxies();
+    toast(`已切换 ${changed} 个代理为 ${v.scheme}://`, changed ? 'ok' : 'warn', 3500);
+    if (v.check && changedIds.length) await checkPool(changedIds);
   },
   'pool-del': (_, el) => deleteProxies([pidOf(el)]),
   'pool-del-sel': () => deleteProxies([...state.poolSel]),
@@ -1744,6 +1874,7 @@ const actions = {
 document.addEventListener('click', (ev) => {
   const el = ev.target.closest('[data-act]');
   if (!el || el.disabled) return;
+  if (ev.target.closest('#drawer') && !el.closest('#drawer')) return;
   const fn = actions[el.dataset.act];
   if (!fn) return;
   if (el.tagName === 'A') ev.preventDefault();
