@@ -92,6 +92,8 @@ a.link { color:var(--blue); text-decoration:none; margin-right:6px; }
 .tile-head .sub { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .screen { position:relative; aspect-ratio:16/9; background:#1f2328; display:flex; align-items:center; justify-content:center; color:#9aa3ad; font-size:12px; cursor:pointer; }
 .screen img, .screen iframe { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; border:0; }
+.screen .conn { position:relative; z-index:1; pointer-events:none; }
+.screen .tile-err { position:relative; z-index:1; display:flex; flex-direction:column; align-items:center; gap:6px; padding:10px; text-align:center; color:#fca5a5; cursor:default; }
 .screen .stamp { position:absolute; right:6px; bottom:4px; font-size:11px; color:#cbd5e1; background:rgba(0,0,0,.45); padding:0 5px; border-radius:4px; }
 .tile-foot { display:flex; gap:4px; padding:5px 8px; flex-wrap:wrap; }
 .cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:10px; }
@@ -403,16 +405,27 @@ function showLocked() {
   document.body.innerHTML = '<div class="locked"><h2>需要控制台地址</h2><p>请用 <span class="mono">fury-agent web console</span> 启动时打印的完整地址（带 <span class="mono">#token=…</span>）打开本页。</p><p class="sub">这个地址包含控制台的密钥，不要发给别人。</p></div>';
 }
 
-async function api(path, body) {
+async function api(path, body, timeoutMs = 0) {
   const opts = { method: body === undefined ? 'GET' : 'POST', headers: { Authorization: 'Bearer ' + token } };
   if (body !== undefined) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
-  let r;
-  try { r = await fetch(path, opts); } catch (e) { throw new Error('连不上控制台，fury-agent web console 是否还在运行？'); }
-  if (r.status === 401) { showLocked(); throw new Error('控制台密钥无效'); }
-  let j;
-  try { j = await r.json(); } catch (e) { throw new Error('控制台返回了无法解析的内容（' + r.status + '）'); }
-  if (!j.ok) { const e = new Error(j.message || '失败'); e.code = j.code; throw e; }
-  return j.data;
+  const ctl = timeoutMs ? new AbortController() : null;
+  if (ctl) opts.signal = ctl.signal;
+  const timer = ctl && setTimeout(() => ctl.abort(), timeoutMs);
+  try {
+    let r;
+    try { r = await fetch(path, opts); } catch (e) {
+      if (ctl && ctl.signal.aborted) { const t = new Error(`控制台 ${Math.round(timeoutMs / 1000)} 秒没有回应，Docker 可能很忙`); t.timeout = true; throw t; }
+      throw new Error('连不上控制台，fury-agent web console 是否还在运行？');
+    }
+    if (r.status === 401) { showLocked(); throw new Error('控制台密钥无效'); }
+    let j;
+    try { j = await r.json(); } catch (e) {
+      if (ctl && ctl.signal.aborted) { const t = new Error(`控制台 ${Math.round(timeoutMs / 1000)} 秒没有回应，Docker 可能很忙`); t.timeout = true; throw t; }
+      throw new Error('控制台返回了无法解析的内容（' + r.status + '）');
+    }
+    if (!j.ok) { const e = new Error(j.message || '失败'); e.code = j.code; throw e; }
+    return j.data;
+  } finally { clearTimeout(timer); }
 }
 
 async function apiBlob(path, body) {
@@ -517,6 +530,7 @@ function closeLayer(id) {
   if (id === 'live') { $('#live-body').innerHTML = ''; state.live = null; }
   if (id === 'drawer') { state.drawer = null; undockDrawer(); }
   syncOverlay();
+  if (id === 'live' && state.view === 'wall') { connectWallLive(); wallTick(); }
 }
 function closeAll() {
   if (isOpen('confirm')) { closeConfirm(false); return; }
@@ -634,6 +648,20 @@ function renderSetup() {
   box.hidden = false;
 }
 
+// Measured: an environment's desktop and browser hold 0.6 GB on a blank page
+// and about 1 GB on a busy one.
+const ENV_MEM = 1024 ** 3;
+const gb = (bytes) => (bytes / 1024 ** 3).toFixed(1).replace(/\.0$/, '');
+const RAISE_DOCKER = 'Docker 的内存和 CPU 是它自己的份额，不是整台电脑。\nMac：打开 Docker Desktop → Settings → Resources，调大 Memory（和 CPUs），点 Apply & restart。\nWindows：Docker Desktop 默认最多用电脑一半的内存；可在 Settings → Resources 调整，或少开几个环境。\n监控墙用「截图」模式也能省不少资源。';
+
+/** Why the running environments may not fit in Docker's memory, or ''. */
+function memoryShort() {
+  const s = state.system || {};
+  const running = state.envs.filter((e) => e.status === 'running').length;
+  if (!s.docker_mem || !running || running * ENV_MEM <= s.docker_mem * 0.9) return '';
+  return `正在运行 ${running} 个环境，约需 ${running} GB 内存，Docker 只分到 ${gb(s.docker_mem)} GB，画面会卡、连不上。`;
+}
+
 function renderChips() {
   const s = state.system || {};
   const chips = [];
@@ -647,6 +675,10 @@ function renderChips() {
     }
     for (const i of s.images || []) if (!i.present) chips.push(['bad', '缺少镜像 ' + i.image, '']);
     if (!s.sealed) chips.push(['warn', '账号未加密（本机没有系统钥匙串）', '']);
+    if (s.docker_mem) {
+      const short = memoryShort();
+      chips.push([short ? 'warn' : '', (short ? 'Docker 内存不够 · ' : 'Docker 分配 ') + `${s.docker_cpus} 核 / ${gb(s.docker_mem)} GB`, (short ? short + '\n\n' : '') + RAISE_DOCKER]);
+    }
   }
   const running = state.envs.filter((e) => e.status === 'running').length;
   chips.push(['', `环境 ${state.envs.length} · 运行中 ${running}`, '']);
@@ -818,14 +850,27 @@ async function checkEnv(name, quiet = false) {
 }
 
 /** The desktop's address with its ticket, on the host this page was opened on. */
-async function viewUrl(name) {
-  let v = await api('/api/envs/view', { name });
-  for (let i = 0; !v.ready && i < 30; i++) {
-    await new Promise((r) => setTimeout(r, 1000));
-    v = await api('/api/envs/view', { name });
-  }
-  if (!v.ready) throw new Error(`${name} 的桌面还没有响应，稍后再试`);
-  return `http://${location.hostname}:${v.port}${v.path}`;
+const VIEW_WAIT_S = 60;
+const SLOW_HINT = '同时运行的环境多、或 Docker 分到的内存/CPU 不够时会这样';
+
+/**
+ * The desktop's address with its ticket, on the host this page was opened on.
+ * `onWait(seconds)` is called each second while it waits. A request that hangs
+ * (Docker not answering) is given up and asked again, until VIEW_WAIT_S.
+ */
+async function viewUrl(name, onWait) {
+  const t0 = Date.now();
+  const waited = () => Math.round((Date.now() - t0) / 1000);
+  const tick = onWait && setInterval(() => onWait(waited()), 1000);
+  try {
+    for (;;) {
+      let v = null;
+      try { v = await api('/api/envs/view', { name }, 15000); } catch (e) { if (!e.timeout || waited() >= VIEW_WAIT_S) throw e; }
+      if (v && v.ready) return `http://${location.hostname}:${v.port}${v.path}`;
+      if (waited() >= VIEW_WAIT_S) throw new Error(`${name} 的桌面 ${VIEW_WAIT_S} 秒内没有响应。${SLOW_HINT}。`);
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+  } finally { clearInterval(tick); }
 }
 
 async function openEnv(name) {
@@ -1473,7 +1518,7 @@ async function importPool() {
 }
 
 // ---------- monitor wall ----------
-const wall = { urls: new Map(), at: new Map(), key: '', timer: null, running: false };
+const wall = { urls: new Map(), at: new Map(), layout: '', keys: new Map(), timer: null, running: false };
 
 function wallList() {
   const scope = $('#wall-scope').value || 'running';
@@ -1489,35 +1534,19 @@ function wallList() {
 
 const LIVE_TILE_CAP = 12;
 
-function renderWall(force = false) {
-  const list = wallList();
-  const mode = $('#wall-mode').value;
-  const cols = parseInt($('#wall-cols').value, 10) || 3;
-  const key = [mode, cols, ...list.map((e) => `${e.name}:${e.status}:${(e.features || []).join('+')}:${state.busy.get(e.name) || ''}`)].join('|');
-  const running = list.filter((e) => e.status === 'running');
-  $('#wall-count').textContent = `${list.length} 个环境，运行中 ${running.length}`;
-  $('#wall-hint').textContent = mode === 'live' ? (running.length > LIVE_TILE_CAP ? `实时画面最多同时显示 ${LIVE_TILE_CAP} 个，其余显示截图。` : '实时画面可以直接点进去操作；每个画面都是一路远程桌面连接，数量多时较占资源。') : '截图模式只定时抓取画面，点击画面打开可操作的实时窗口。';
-  if (!force && key === wall.key) { updateStamps(); return; }
-  const tileDrawer = isOpen('drawer') && drawerMode() === 'tile' ? state.drawer : null;
-  if (tileDrawer) undockDrawer();
-  wall.key = key;
-  $('#wall').style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
-  if (!list.length) {
-    if (tileDrawer) closeLayer('drawer');
-    $('#wall').innerHTML = '<div class="empty" style="grid-column:1/-1">这个范围里没有环境。</div>';
-    return;
-  }
-  let live = 0;
-  $('#wall').innerHTML = list.map((e) => {
-    const on = e.status === 'running';
-    const busy = state.busy.get(e.name);
-    const useLive = mode === 'live' && on && can(e, 'view') && live++ < LIVE_TILE_CAP;
-    const shot = wall.urls.get(e.name);
-    let screen;
-    if (!on) screen = `<span>${esc(busy ? busy + '…' : STATUS[e.status] || e.status)}</span>`;
-    else if (useLive) screen = `<iframe data-live="${esc(e.name)}" allow="clipboard-read; clipboard-write" title="${esc(e.name)}"></iframe>`;
-    else screen = (shot ? `<img data-shot="${esc(e.name)}" src="${shot}" alt="">` : `<img data-shot="${esc(e.name)}" alt=""><span>正在抓取画面…</span>`) + `<span class="stamp" data-stamp="${esc(e.name)}"></span>`;
-    return `<div class="tile ${state.selected.has(e.name) ? 'sel' : ''}" data-name="${esc(e.name)}">
+function wallTileKey(e, useLive) {
+  return [e.name, e.status, useLive ? 'live' : 'shot', (e.features || []).join('+'), state.busy.get(e.name) || '', e.group || '', e.exit_ip || '', e.country || ''].join(':');
+}
+
+function wallTileHtml(e, useLive) {
+  const on = e.status === 'running';
+  const busy = state.busy.get(e.name);
+  const shot = wall.urls.get(e.name);
+  let screen;
+  if (!on) screen = `<span>${esc(busy ? busy + '…' : STATUS[e.status] || e.status)}</span>`;
+  else if (useLive) screen = liveTileFrame(e.name);
+  else screen = (shot ? `<img data-shot="${esc(e.name)}" src="${shot}" alt="">` : `<img data-shot="${esc(e.name)}" alt=""><span>正在抓取画面…</span>`) + `<span class="stamp" data-stamp="${esc(e.name)}"></span>`;
+  return `<div class="tile ${state.selected.has(e.name) ? 'sel' : ''}" data-name="${esc(e.name)}">
       <div class="tile-head"><input type="checkbox" data-act="select" ${state.selected.has(e.name) ? 'checked' : ''}><b>${esc(e.name)}</b>${e.group ? `<span class="gtag">${esc(e.group)}</span>` : ''}<span class="sub">${esc(e.exit_ip || '')} ${esc(e.country || '')}</span></div>
       <div class="screen" ${on && !useLive ? 'data-act="live"' : ''}>${screen}</div>
       <div class="tile-foot">
@@ -1525,9 +1554,69 @@ function renderWall(force = false) {
         : `<button class="small primary" data-act="start" ${busy ? 'disabled' : ''}>启动</button>`}
         <button class="small" data-act="details">详情</button>
       </div></div>`;
-  }).join('');
-  for (const f of $$('#wall iframe[data-live]')) {
-    viewUrl(f.dataset.live).then((u) => { f.src = u; }).catch((err) => { f.replaceWith(Object.assign(document.createElement('span'), { textContent: errText(err) })); });
+}
+
+const liveTileFrame = (name) => `<iframe data-live="${esc(name)}" allow="clipboard-read; clipboard-write" title="${esc(name)}"></iframe><span class="conn" data-conn="${esc(name)}">连接中…</span>`;
+
+/**
+ * Tiles are replaced one by one, and only when what they show changed: every
+ * replaced live tile is a new desktop connection, and a wall that rebuilt
+ * itself on each status change during a batch start never finished connecting.
+ */
+function renderWall(force = false) {
+  const list = wallList();
+  const mode = $('#wall-mode').value;
+  const cols = parseInt($('#wall-cols').value, 10) || 3;
+  const running = list.filter((e) => e.status === 'running');
+  $('#wall-count').textContent = `${list.length} 个环境，运行中 ${running.length}`;
+  const short = memoryShort();
+  $('#wall-hint').textContent = (mode === 'live' ? (running.length > LIVE_TILE_CAP ? `实时画面最多同时显示 ${LIVE_TILE_CAP} 个，其余显示截图。` : '实时画面可以直接点进去操作；每个画面都是一路远程桌面连接，数量多时较占资源。打开「操作」窗口时，墙上的画面会暂停。') : '截图模式只定时抓取画面，点击画面打开可操作的实时窗口。') + (short ? ' ' + short : '');
+  let live = 0;
+  const tiles = list.map((e) => {
+    const useLive = mode === 'live' && e.status === 'running' && can(e, 'view') && live++ < LIVE_TILE_CAP;
+    return { e, useLive, key: wallTileKey(e, useLive) };
+  });
+  const grid = $('#wall');
+  const layout = `${mode}|${cols}`;
+  const present = new Map($$('#wall > .tile').map((t) => [t.dataset.name, t]));
+  // Tiles that stay are never moved: a moved frame reloads. When the ones that
+  // stay would change order, the wall is drawn again instead.
+  const stay = list.map((e) => e.name).filter((n) => present.has(n));
+  const inPlace = layout === wall.layout && !$('#wall > .empty') && stay.join('|') === [...present.keys()].filter((n) => stay.includes(n)).join('|');
+  const changes = !inPlace || present.size !== stay.length || stay.length !== list.length || tiles.some((t) => wall.keys.get(t.e.name) !== t.key);
+  if (!force && !changes) { updateStamps(); connectWallLive(); return; }
+  const tileDrawer = isOpen('drawer') && drawerMode() === 'tile' ? state.drawer : null;
+  if (tileDrawer) undockDrawer();
+  const before = wall.keys;
+  wall.layout = layout;
+  wall.keys = new Map(tiles.map((t) => [t.e.name, t.key]));
+  grid.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+  if (!list.length) {
+    if (tileDrawer) closeLayer('drawer');
+    grid.innerHTML = '<div class="empty" style="grid-column:1/-1">这个范围里没有环境。</div>';
+    return;
+  }
+  if (!inPlace) {
+    grid.innerHTML = tiles.map((t) => wallTileHtml(t.e, t.useLive)).join('');
+  } else {
+    const names = new Set(list.map((e) => e.name));
+    for (const [n, el] of present) if (!names.has(n)) el.remove();
+    let prev = null;
+    for (const t of tiles) {
+      let el = present.get(t.e.name);
+      if (el && before.get(t.e.name) !== t.key) {
+        el.insertAdjacentHTML('afterend', wallTileHtml(t.e, t.useLive));
+        const fresh = el.nextElementSibling;
+        el.remove();
+        el = fresh;
+      } else if (!el) {
+        const tmp = document.createElement('div');
+        tmp.innerHTML = wallTileHtml(t.e, t.useLive);
+        el = tmp.firstElementChild;
+        if (prev) prev.after(el); else grid.prepend(el);
+      }
+      prev = el;
+    }
   }
   if (tileDrawer) {
     if (list.some((e) => e.name === tileDrawer) && dockDrawerInTile(tileDrawer)) {
@@ -1538,7 +1627,61 @@ function renderWall(force = false) {
     }
   }
   updateStamps();
+  connectWallLive();
   wallTick();
+}
+
+/** Behind the live window, or off screen, the wall's desktops are not shown. */
+const wallPaused = () => state.view !== 'wall' || isOpen('live') || document.hidden;
+
+const liveQueue = { active: 0, max: 2 };
+
+/** Connects the live tiles that are not, two at a time, so a wall of them does not all knock on Docker at once. */
+function connectWallLive() {
+  if (wallPaused()) return;
+  for (const f of $$('#wall iframe[data-live]')) if (!f.dataset.state) f.dataset.state = 'queued';
+  pumpWallLive();
+}
+
+function pumpWallLive() {
+  while (liveQueue.active < liveQueue.max && !wallPaused()) {
+    const f = $('#wall iframe[data-live][data-state="queued"]');
+    if (!f) return;
+    const name = f.dataset.live;
+    f.dataset.state = 'connecting';
+    liveQueue.active++;
+    const hint = () => f.parentElement && $(`span[data-conn="${CSS.escape(name)}"]`, f.parentElement);
+    { const h = hint(); if (h) h.textContent = '连接中…'; }
+    viewUrl(name, (s) => { const h = hint(); if (h) h.textContent = s < 5 ? '连接中…' : `连接中… 已等待 ${s} 秒`; })
+      .then((u) => {
+        if (!f.isConnected) return;
+        if (wallPaused()) { delete f.dataset.state; return; }
+        f.dataset.state = 'on';
+        const loaded = new Promise((r) => { f.addEventListener('load', r, { once: true }); setTimeout(r, 4000); });
+        f.src = u;
+        const h = hint(); if (h) h.remove();
+        return loaded;
+      })
+      .catch((err) => {
+        if (!f.isConnected) return;
+        const box = document.createElement('div');
+        box.className = 'tile-err';
+        box.innerHTML = `<span>${esc(errText(err))}</span><button class="small" data-act="wall-retry">重试</button>`;
+        const h = hint(); if (h) h.remove();
+        f.replaceWith(box);
+      })
+      .finally(() => { liveQueue.active--; pumpWallLive(); });
+  }
+}
+
+/** Disconnects the wall's desktops; connectWallLive brings them back. */
+function pauseWallLive() {
+  for (const f of $$('#wall iframe[data-live]')) {
+    if (f.dataset.state === 'on') {
+      f.src = 'about:blank'; delete f.dataset.state;
+      if (!f.nextElementSibling || !f.nextElementSibling.dataset.conn) f.insertAdjacentHTML('afterend', `<span class="conn" data-conn="${esc(f.dataset.live)}">已暂停</span>`);
+    } else if (f.dataset.state === 'queued') delete f.dataset.state;
+  }
 }
 
 function updateStamps() {
@@ -1546,7 +1689,7 @@ function updateStamps() {
 }
 
 async function wallTick() {
-  if (state.view !== 'wall' || document.hidden || wall.running) return;
+  if (wallPaused() || wall.running) return;
   const imgs = $$('#wall img[data-shot]');
   if (!imgs.length) return;
   wall.running = true;
@@ -1578,6 +1721,8 @@ async function openLive(name, list) {
   if (!list) list = state.view === 'wall' ? wallList().map((e) => e.name) : visible().map((e) => e.name);
   state.live = { name, list: list.includes(name) ? list : [name, ...list] };
   openLayer('live');
+  // The window covers the wall; its desktops would only compete with this one.
+  pauseWallLive();
   renderLiveHead();
   const body = $('#live-body');
   const e = envOf(name);
@@ -1586,10 +1731,14 @@ async function openLive(name, list) {
     body.innerHTML = `<div style="text-align:center">这个环境是用旧镜像启动的，不能在这里显示画面。<br><br><button data-act="live-restart">重启以启用</button> <button data-act="live-tab">在新标签打开</button></div>`;
     return;
   }
-  body.innerHTML = '<div>连接中…</div>';
+  body.innerHTML = '<div style="text-align:center"><div>连接中…</div><div class="sub" id="live-wait" style="margin-top:6px;max-width:520px"></div></div>';
+  const current = () => state.live && state.live.name === name;
   try {
-    const u = await viewUrl(name);
-    if (!state.live || state.live.name !== name) return;
+    const u = await viewUrl(name, (s) => {
+      const el = $('#live-wait');
+      if (el && current()) el.textContent = s < 5 ? '' : `已等待 ${s} 秒` + (s >= 10 ? `，桌面响应慢：${SLOW_HINT}` : '');
+    });
+    if (!current()) return;
     body.innerHTML = '';
     const f = document.createElement('iframe');
     f.allow = 'clipboard-read; clipboard-write; fullscreen';
@@ -1597,7 +1746,10 @@ async function openLive(name, list) {
     f.src = u;
     body.appendChild(f);
     f.focus();
-  } catch (err) { body.innerHTML = `<div class="bad">${esc(errText(err))}</div>`; }
+  } catch (err) {
+    if (!current()) return;
+    body.innerHTML = `<div style="text-align:center;max-width:560px"><div class="bad">${esc(errText(err))}</div><br><button data-act="live-retry">重试</button> <button data-act="live-tab">在新标签打开</button></div>`;
+  }
 }
 
 function renderLiveHead() {
@@ -1625,7 +1777,7 @@ function setView(v) {
   state.view = v;
   for (const b of $$('#tabs button')) b.classList.toggle('on', b.dataset.v === v);
   for (const s of ['envs', 'wall', 'proxies', 'templates']) $('#view-' + s).hidden = s !== v;
-  if (v === 'wall') { renderWall(true); scheduleWall(); } else clearInterval(wall.timer);
+  if (v === 'wall') { renderWall(true); scheduleWall(); } else { clearInterval(wall.timer); pauseWallLive(); }
   if (v === 'proxies') loadProxies();
   if (v === 'templates') loadTemplates();
 }
@@ -1673,7 +1825,11 @@ const actions = {
 
   'select': (name, el) => toggleSelect(name, el.checked),
   'select-list': (_, el) => { for (const n of (el.dataset.names || '').split(',').filter(Boolean)) el.checked ? state.selected.add(n) : state.selected.delete(n); renderTable(); },
-  'clear-sel': () => { state.selected.clear(); renderTable(); if (state.view === 'wall') renderWall(true); },
+  'clear-sel': () => {
+    state.selected.clear(); renderTable();
+    for (const t of $$('#wall .tile.sel')) { t.classList.remove('sel'); const c = $('input[data-act="select"]', t); if (c) c.checked = false; }
+    if (state.view === 'wall') renderWall();
+  },
   'bulk': (_, el) => bulk(el.dataset.k),
   'group-op': (_, el) => {
     const names = (el.dataset.names || '').split(',').filter(Boolean);
@@ -1714,6 +1870,13 @@ const actions = {
     if (isOpen('drawer')) closeLayer('drawer');
     openLive(name);
     if (keepInLive) openDrawer(name, 'live');
+  },
+  'live-retry': () => state.live && openLive(state.live.name, state.live.list),
+  'wall-retry': (name, el) => {
+    const box = el.closest('.tile-err');
+    if (!box) return;
+    box.outerHTML = liveTileFrame(name);
+    connectWallLive();
   },
   'live-prev': () => liveStep(-1),
   'live-next': () => liveStep(1),
@@ -1884,7 +2047,10 @@ document.addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape') closeAll();
   else if (ev.key === 'Enter' && isOpen('ask') && ev.target.tagName === 'INPUT') { ev.preventDefault(); closeAsk(true); }
 });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && state.view === 'wall') wallTick(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) pauseWallLive();
+  else if (state.view === 'wall') { connectWallLive(); wallTick(); }
+});
 $('#search').addEventListener('input', renderTable);
 $('#status-filter').addEventListener('change', renderTable);
 $('#group-filter').addEventListener('change', renderTable);

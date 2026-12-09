@@ -526,6 +526,17 @@ pub async fn docker_version() -> anyhow::Result<String> {
     docker(&["version", "--format", "{{.Server.Version}}"]).await
 }
 
+/// CPUs and bytes of memory Docker gives its containers -- on Docker Desktop,
+/// the VM's share of the machine, not the machine.
+pub async fn docker_resources() -> anyhow::Result<(u32, u64)> {
+    let out = docker(&["info", "--format", "{{.NCPU}} {{.MemTotal}}"]).await?;
+    let mut f = out.split_whitespace();
+    let cpus = f.next().and_then(|v| v.parse().ok());
+    let mem = f.next().and_then(|v| v.parse().ok());
+    cpus.zip(mem)
+        .ok_or_else(|| anyhow::anyhow!("docker info gave no CPU or memory figure: {out}"))
+}
+
 /// Every environment on this machine: a directory with a proxy or an
 /// env.json. A directory with neither is a start that failed before anything
 /// was kept.
@@ -1130,11 +1141,27 @@ pub struct Container {
     pub features: String,
 }
 
+const STATES_TIMEOUT: Duration = Duration::from_secs(20);
+
+pub type States = HashMap<String, Container>;
+
 /// `docker ps` for every container this module made, by name.
-pub async fn container_states() -> anyhow::Result<HashMap<String, Container>> {
+pub async fn container_states() -> anyhow::Result<States> {
     let filter = format!("label={LABEL}");
     let format = format!("{{{{.Names}}}}\t{{{{.State}}}}\t{{{{.Label \"{FEATURES_LABEL}\"}}}}");
-    let out = docker(&["ps", "-a", "--filter", &filter, "--format", &format]).await?;
+    // Docker Desktop can stop answering when its VM runs out of memory; a
+    // request that hangs here would leave the console waiting with no word.
+    let out = tokio::time::timeout(
+        STATES_TIMEOUT,
+        docker(&["ps", "-a", "--filter", &filter, "--format", &format]),
+    )
+    .await
+    .map_err(|_| {
+        anyhow::anyhow!(
+            "Docker did not answer `docker ps` in {} s; it may be short of memory or CPU",
+            STATES_TIMEOUT.as_secs()
+        )
+    })??;
     Ok(out
         .lines()
         .filter_map(|l| {
@@ -1251,9 +1278,17 @@ pub fn summary(name: &str, states: Option<&HashMap<String, Container>>) -> anyho
 
 /// Whether the running desktop was started from an image that has `feature`.
 pub async fn has_feature(name: &str, feature: &str) -> anyhow::Result<bool> {
-    let states = container_states().await?;
+    feature_in(&container_states().await?, name, feature)
+}
+
+/// [`has_feature`] against states already read.
+pub fn feature_in(
+    states: &HashMap<String, Container>,
+    name: &str,
+    feature: &str,
+) -> anyhow::Result<bool> {
     anyhow::ensure!(
-        status_of(&states, name) == "running",
+        status_of(states, name) == "running",
         "{name} is not running"
     );
     Ok(states

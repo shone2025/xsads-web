@@ -69,6 +69,35 @@ struct State {
     shots: tokio::sync::Semaphore,
     /// The image download the setup panel started, if any.
     pull: crate::web_setup::PullState,
+    /// The last `docker ps`, for the desktop views: a wall of them asks at
+    /// once, and on Docker Desktop each ask is a slow trip into its VM.
+    recent: tokio::sync::Mutex<Option<(std::time::Instant, web::States)>>,
+}
+
+const RECENT_FOR: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Whether `name`'s desktop can be shown here. States a few seconds old can
+/// predate a start that just finished, so a "no" is asked again.
+async fn view_feature(st: &State, name: &str) -> anyhow::Result<bool> {
+    let states = recent_states(st, false).await?;
+    if web::feature_in(&states, name, "view").unwrap_or(false) {
+        return Ok(true);
+    }
+    web::feature_in(&recent_states(st, true).await?, name, "view")
+}
+
+/// `docker ps`, or its answer from the last few seconds. Held across the
+/// call, so a burst of views makes one.
+async fn recent_states(st: &State, fresh: bool) -> anyhow::Result<web::States> {
+    let mut slot = st.recent.lock().await;
+    if let Some((at, states)) = slot.as_ref().filter(|_| !fresh) {
+        if at.elapsed() < RECENT_FOR {
+            return Ok(states.clone());
+        }
+    }
+    let states = web::container_states().await?;
+    *slot = Some((std::time::Instant::now(), states.clone()));
+    Ok(states)
 }
 
 struct Busy<'a> {
@@ -168,6 +197,7 @@ pub async fn run(args: &[String]) -> anyhow::Result<()> {
         files: Mutex::new(()),
         shots: tokio::sync::Semaphore::new(4),
         pull: Arc::default(),
+        recent: tokio::sync::Mutex::new(None),
     });
     println!(
         "Fury web console: http://127.0.0.1:{port}/#token={}",
@@ -434,7 +464,7 @@ async fn route(st: &State, method: &str, path: &str, p: Value) -> anyhow::Result
         ("POST", "/api/envs/view") => {
             let name = existing(&p)?;
             anyhow::ensure!(
-                web::has_feature(&name, "view").await?,
+                view_feature(st, &name).await?,
                 "{name} was started from an older image; start it again to show it here"
             );
             let port = web::read_meta(&web::env_dir(&name)?)?
@@ -559,6 +589,11 @@ async fn route(st: &State, method: &str, path: &str, p: Value) -> anyhow::Result
 
 async fn system(st: &State) -> anyhow::Result<Value> {
     let docker = web::docker_version().await;
+    let resources = if docker.is_ok() {
+        web::docker_resources().await.ok()
+    } else {
+        None
+    };
     let mut images = Vec::new();
     for image in web::default_images() {
         let present = web::image_present(&image).await;
@@ -567,6 +602,8 @@ async fn system(st: &State) -> anyhow::Result<Value> {
     Ok(json!({
         "docker": docker.as_ref().ok(),
         "docker_error": docker.as_ref().err().map(|e| format!("{e:#}")),
+        "docker_cpus": resources.map(|r| r.0),
+        "docker_mem": resources.map(|r| r.1),
         "images": images,
         "sealed": st.vault.available(),
         "data_dir": web::web_dir()?.display().to_string(),
