@@ -913,6 +913,7 @@ pub async fn start_env(o: StartOpts) -> anyhow::Result<Started> {
 
     let relay = relay_container(&name);
     let browser = browser_container(&name);
+    quit_before_remove(&name).await;
     remove(&browser).await?;
     remove(&relay).await?;
 
@@ -1051,8 +1052,59 @@ pub fn view_cookie(name: &str) -> String {
     format!("fury_v_{}", name.replace('-', "_"))
 }
 
+/// launch.py in the browser container, as the desktop's user on its display.
+async fn launch_py(name: &str, args: &[&str], secs: u64) -> anyhow::Result<String> {
+    let container = browser_container(name);
+    let mut all = vec![
+        "exec",
+        "-u",
+        "abc",
+        "-e",
+        "HOME=/config",
+        "-e",
+        "DISPLAY=:1",
+        &container,
+        "/opt/camoufox/bin/python",
+        "/opt/fury/launch.py",
+    ];
+    all.extend_from_slice(args);
+    tokio::time::timeout(Duration::from_secs(secs), docker(&all))
+        .await
+        .map_err(|_| anyhow::anyhow!("the browser did not answer in {secs} s"))?
+}
+
+/// Lets the browser quit before its container goes, so its tabs, cookies and
+/// saved forms are written out; removing the container ends it mid-write.
+/// Best effort: an image without `control`, or a browser that does not
+/// answer, is removed as before.
+async fn quit_before_remove(name: &str) {
+    if has_feature(name, "control").await.unwrap_or(false) {
+        if let Err(e) = launch_py(name, &["--quit", "--stay-down"], 40).await {
+            tracing::warn!("{name}: the browser did not quit: {e}");
+        }
+    }
+}
+
+/// What the console can ask of a running browser: `reload` the page in
+/// front, `restart` the browser (it comes back with its tabs).
+pub async fn browser_action(name: &str, action: &str) -> anyhow::Result<()> {
+    ensure_name(name)?;
+    let args: &[&str] = match action {
+        "reload" => &["--reload"],
+        "restart" => &["--quit"],
+        _ => anyhow::bail!("unknown browser action {action:?}"),
+    };
+    anyhow::ensure!(
+        has_feature(name, "control").await?,
+        "{name} was started from an older image; start it again to refresh or restart its browser from the console"
+    );
+    launch_py(name, args, 40).await?;
+    Ok(())
+}
+
 pub async fn stop_env(name: &str) -> anyhow::Result<()> {
     ensure_name(name)?;
+    quit_before_remove(name).await;
     remove(&browser_container(name)).await?;
     remove(&relay_container(name)).await?;
     Ok(())
@@ -1345,25 +1397,9 @@ pub async fn open_pages(name: &str, urls: &[String]) -> anyhow::Result<()> {
         has_feature(name, "open").await?,
         "{name} was started from an older image; start it again to open pages from the console"
     );
-    let container = browser_container(name);
-    let mut args = vec![
-        "exec",
-        "-u",
-        "abc",
-        "-e",
-        "HOME=/config",
-        "-e",
-        "DISPLAY=:1",
-        &container,
-        "/opt/camoufox/bin/python",
-        "/opt/fury/launch.py",
-        "--open",
-    ];
+    let mut args = vec!["--open"];
     args.extend(urls.iter().map(String::as_str));
-    let run = docker(&args);
-    tokio::time::timeout(Duration::from_secs(60), run)
-        .await
-        .map_err(|_| anyhow::anyhow!("the browser did not take the pages in 60 s"))??;
+    launch_py(name, &args, 60).await?;
     Ok(())
 }
 

@@ -336,6 +336,9 @@ a.link { color:var(--blue); text-decoration:none; margin-right:6px; }
     <span class="spacer"></span>
     <button class="small" data-act="live-prev" title="上一个">←</button>
     <button class="small" data-act="live-next" title="下一个">→</button>
+    <button class="small" data-act="live-reload" title="刷新浏览器里当前的网页，相当于按 F5">刷新网页</button>
+    <button class="small" data-act="live-reconnect" title="画面卡住、黑屏或一直「连接中」时重新连接桌面，不影响浏览器和网页">重连画面</button>
+    <button class="small" data-act="live-restart-browser" title="网页卡死、刷新也没反应时用：关闭并重新打开浏览器，原来的标签页会自动恢复">重启浏览器</button>
     <button class="small" data-act="live-url">打开网址</button>
     <button class="small" data-act="live-tab">新标签打开</button>
     <button class="small" data-act="live-details" id="live-details-btn">详情</button>
@@ -648,18 +651,18 @@ function renderSetup() {
   box.hidden = false;
 }
 
-// Measured: an environment's desktop and browser hold 0.6 GB on a blank page
-// and about 1 GB on a busy one.
-const ENV_MEM = 1024 ** 3;
+// Measured: an environment's desktop and browser hold 0.4 GB with one page
+// in front and 0.7-0.85 GB with several busy pages loaded.
+const ENV_MEM = 0.8 * 1024 ** 3;
 const gb = (bytes) => (bytes / 1024 ** 3).toFixed(1).replace(/\.0$/, '');
-const RAISE_DOCKER = 'Docker 的内存和 CPU 是它自己的份额，不是整台电脑。\nMac：打开 Docker Desktop → Settings → Resources，调大 Memory（和 CPUs），点 Apply & restart。\nWindows：Docker Desktop 默认最多用电脑一半的内存；可在 Settings → Resources 调整，或少开几个环境。\n监控墙用「截图」模式也能省不少资源。';
+const RAISE_DOCKER = 'Docker 的内存和 CPU 是它自己的份额，不是整台电脑。\nMac：打开 Docker Desktop → Settings → Resources，调大 Memory（和 CPUs），点 Apply & restart。\nWindows：Docker Desktop 默认最多用电脑一半的内存；可在 Settings → Resources 调整，或少开几个环境。\n8 GB 内存的电脑开 6 个环境，建议给 Docker 至少 5 GB。\n后台标签页基本不占 CPU；关掉用不到的标签页还能再省内存。\n监控墙用「截图」模式也能省不少资源。';
 
 /** Why the running environments may not fit in Docker's memory, or ''. */
 function memoryShort() {
   const s = state.system || {};
   const running = state.envs.filter((e) => e.status === 'running').length;
   if (!s.docker_mem || !running || running * ENV_MEM <= s.docker_mem * 0.9) return '';
-  return `正在运行 ${running} 个环境，约需 ${running} GB 内存，Docker 只分到 ${gb(s.docker_mem)} GB，画面会卡、连不上。`;
+  return `正在运行 ${running} 个环境，约需 ${gb(running * ENV_MEM)} GB 内存，Docker 只分到 ${gb(s.docker_mem)} GB，画面会卡、连不上。`;
 }
 
 function renderChips() {
@@ -824,6 +827,16 @@ async function startEnv(name, accept = false) {
     } else toast(`${name} 启动失败：${errText(e)}`, 'err');
     return false;
   } finally { clearBusy(name); await refresh(); }
+}
+
+async function browserAction(name, action) {
+  const restart = action === 'restart';
+  const what = restart ? '重启浏览器' : '刷新网页';
+  if (restart) toast(`${name}：正在重启浏览器…`, '', 2500);
+  try {
+    await api('/api/envs/browser', { name, action }, 60000);
+    toast(restart ? `${name}：浏览器已重启，几秒后带着原来的标签页回来` : `${name}：已刷新当前网页`, 'ok', 3000);
+  } catch (e) { toast(`${name}：${what}失败：${errText(e)}`, 'err'); }
 }
 
 async function stopEnv(name) {
@@ -1086,7 +1099,7 @@ function renderDrawer() {
       <div class="kv"><div>UA</div><div class="mono">${esc(st.seen.userAgent)}</div><div>平台</div><div>${esc(st.seen.platform)}</div><div>屏幕</div><div>${esc((st.seen.screen || []).join(' × '))}</div>
       <div>WebGL</div><div>${esc(st.seen.webglVendor)} / ${esc(st.seen.webglRenderer)}</div><div>Canvas 哈希</div><div class="mono">${esc(st.seen.canvas)}</div><div>硬件</div><div>${esc(st.seen.cores)} 核${st.seen.memory ? ' · ' + esc(st.seen.memory) + ' GB' : ''}</div></div>`) : '';
   const accounts = state.accounts.map((a) => accountCard(a)).join('') || '<p class="sub">还没有账号。</p>';
-  const older = running && !(e.features || []).length ? '<p class="hint warn">这个环境是用旧镜像启动的：重启后才能在控制台里显示画面和打开网址。</p>' : '';
+  const older = running && !['view', 'open', 'control'].every((f) => can(e, f)) ? '<p class="hint warn">这个环境是用旧镜像启动的：停止再启动一次，才能在控制台里显示画面、打开网址、刷新网页和重启浏览器。</p>' : '';
   const mode = drawerMode();
   const closeLabel = mode === 'live' ? '收起详情' : mode === 'tile' ? '返回画面' : '关闭';
   $('#drawer').innerHTML = `
@@ -1095,6 +1108,8 @@ function renderDrawer() {
       ${mode === 'live' ? '' : `<button class="primary" data-act="live" data-name="${esc(e.name)}" ${running && !busy ? '' : 'disabled'}>${mode === 'tile' ? '放大操作' : '查看画面'}</button>`}
       <button data-act="open" data-name="${esc(e.name)}" ${running && !busy ? '' : 'disabled'}>新标签打开</button>
       <button data-act="d-open-url" ${can(e, 'open') && !busy ? '' : 'disabled'}>打开网址</button>
+      <button data-act="reload-page" data-name="${esc(e.name)}" ${can(e, 'control') && !busy ? '' : 'disabled'} title="刷新浏览器里当前的网页，相当于按 F5">刷新网页</button>
+      <button data-act="restart-browser" data-name="${esc(e.name)}" ${can(e, 'control') && !busy ? '' : 'disabled'} title="网页卡死、刷新也没反应时用：关闭并重新打开浏览器，原来的标签页会自动恢复">重启浏览器</button>
       ${running ? `<button data-act="stop" data-name="${esc(e.name)}" ${busy ? 'disabled' : ''}>停止</button>` : `<button data-act="start" data-name="${esc(e.name)}" ${busy ? 'disabled' : ''}>启动</button>`}
       <button data-act="copy-pass" data-name="${esc(e.name)}">复制桌面密码</button>
     </div>
@@ -1550,7 +1565,7 @@ function wallTileHtml(e, useLive) {
       <div class="tile-head"><input type="checkbox" data-act="select" ${state.selected.has(e.name) ? 'checked' : ''}><b>${esc(e.name)}</b>${e.group ? `<span class="gtag">${esc(e.group)}</span>` : ''}<span class="sub">${esc(e.exit_ip || '')} ${esc(e.country || '')}</span></div>
       <div class="screen" ${on && !useLive ? 'data-act="live"' : ''}>${screen}</div>
       <div class="tile-foot">
-        ${on ? `<button class="small primary" data-act="live">操作</button><button class="small" data-act="open">↗ 新标签</button><button class="small" data-act="wall-url" ${can(e, 'open') ? '' : 'disabled'}>打开网址</button><button class="small" data-act="stop" ${busy ? 'disabled' : ''}>停止</button>`
+        ${on ? `<button class="small primary" data-act="live">操作</button><button class="small" data-act="open">↗ 新标签</button><button class="small" data-act="wall-url" ${can(e, 'open') ? '' : 'disabled'}>打开网址</button><button class="small" data-act="reload-page" ${can(e, 'control') ? '' : 'disabled'} title="刷新这个环境当前的网页（F5）">刷新</button><button class="small" data-act="stop" ${busy ? 'disabled' : ''}>停止</button>`
         : `<button class="small primary" data-act="start" ${busy ? 'disabled' : ''}>启动</button>`}
         <button class="small" data-act="details">详情</button>
       </div></div>`;
@@ -1872,6 +1887,11 @@ const actions = {
     if (keepInLive) openDrawer(name, 'live');
   },
   'live-retry': () => state.live && openLive(state.live.name, state.live.list),
+  'live-reconnect': () => state.live && openLive(state.live.name, state.live.list),
+  'live-reload': () => state.live && browserAction(state.live.name, 'reload'),
+  'live-restart-browser': () => state.live && browserAction(state.live.name, 'restart'),
+  'reload-page': (name) => browserAction(name, 'reload'),
+  'restart-browser': (name) => browserAction(name, 'restart'),
   'wall-retry': (name, el) => {
     const box = el.closest('.tile-err');
     if (!box) return;

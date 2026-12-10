@@ -461,6 +461,19 @@ async fn route(st: &State, method: &str, path: &str, p: Value) -> anyhow::Result
             web::open_pages(&name, &urls).await?;
             Ok(json!({ "opened": urls.len() }))
         }
+        ("POST", "/api/envs/browser") => {
+            let name = existing(&p)?;
+            let action = str_of(&p, "action").unwrap_or_default().to_string();
+            // A restart takes the browser away for a few seconds; a start or
+            // stop meanwhile would find it half gone.
+            let _busy = if action == "restart" {
+                Some(st.claim(&name)?)
+            } else {
+                None
+            };
+            web::browser_action(&name, &action).await?;
+            Ok(json!({ "done": action }))
+        }
         ("POST", "/api/envs/view") => {
             let name = existing(&p)?;
             anyhow::ensure!(

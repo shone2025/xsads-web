@@ -10,13 +10,16 @@ exit (timezone, position, the WebRTC address) is taken from env.json again,
 because the agent resolves it from the proxy at every start.
 
 The browser is restarted when it is closed: the desktop has no other way to
-bring it back.
+bring it back. It comes back with the tabs it had, and the start pages open
+only the first time an environment's browser starts (or when one is added),
+not again at every start.
 """
 
 import importlib.metadata
 import json
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -31,7 +34,11 @@ STATE = Path('/config/fury')
 IDENTITY = STATE / 'identity.json'
 FONTS_CONF = STATE / 'fonts.conf'
 LOG = STATE / 'launch.log'
+# The start pages that have been opened once already.
+OPENED = STATE / 'start-urls-opened.json'
 PROFILE = Path('/config/profile')
+# Container-local, so a new container starts its browser again.
+STAY_DOWN = Path('/tmp/fury-stay-down')
 RELAY = ('127.0.0.1', 8080)
 # camoufox.utils.get_env_vars splits the config the same way on Linux.
 CHUNK = 32767
@@ -64,8 +71,42 @@ NETWORK_PREFS = {
     'network.predictor.enabled': False,
     'network.prefetch-next': False,
     'browser.shell.checkDefaultBrowser': False,
-    'browser.startup.page': 3,
     'app.update.auto': False,
+}
+
+# Camoufox's defaults are an automation's: nothing kept from one run to the
+# next. An environment is someone's own browser, opened day after day, so it
+# keeps its tabs, what was typed into forms and the passwords it was told to
+# save -- all in the profile, which backups and migrations carry.
+KEEP_PREFS = {
+    'browser.startup.page': 3,
+    'privacy.clearOnShutdown.openWindows': False,
+    # A stop that could not wait for the browser leaves only the recovery
+    # file; take the tabs from it without asking.
+    'browser.sessionstore.resume_from_crash': True,
+    'browser.sessionstore.max_resumed_crashes': -1,
+    'browser.sessionstore.privacy_level': 0,
+    'browser.sessionstore.interval': 10000,
+    # Stock Firefox's: a restored tab loads when it is first shown, so a
+    # browser that comes back with twenty tabs does not load twenty pages.
+    'browser.sessionstore.restore_on_demand': True,
+    'browser.sessionstore.restore_tabs_lazily': True,
+    'browser.formfill.enable': True,
+    'signon.rememberSignons': True,
+    'signon.autofillForms': True,
+    'signon.formlessCapture.enabled': True,
+    # Quitting is how the console restarts and stops the browser (quit()).
+    'browser.warnOnQuit': False,
+    'browser.warnOnQuitShortcut': False,
+    'browser.tabs.warnOnClose': False,
+}
+
+# Several environments share one Docker allowance, often half of an 8 GB
+# computer. None of these is visible to a page.
+MEMORY_PREFS = {
+    'dom.ipc.processCount': 3,
+    'browser.tabs.unloadOnLowMemory': True,
+    'image.mem.surfacecache.max_size_kb': 131072,
 }
 
 
@@ -108,7 +149,10 @@ def draw(env: dict) -> dict:
         # which here is the desktop's start-up size (1024x768) or whatever the
         # first viewer's window was. The desktop is set to the drawn size at
         # every start instead (set_display), so any common desktop size fits.
-        screen=Screen(min_width=1280, min_height=720, max_width=2560, max_height=1440),
+        # Up to 1920x1200: every desktop pixel is memory and encoding work in
+        # the container, and larger screens are uncommon anyway. Machines
+        # drawn before keep the screen they have.
+        screen=Screen(min_width=1280, min_height=720, max_width=1920, max_height=1200),
         config=exit_config(env),
         i_know_what_im_doing=True,
     )
@@ -229,7 +273,7 @@ def prepare() -> tuple[dict, dict, dict, dict]:
 
     config = dict(identity['config'])
     config.update(exit_config(env))
-    prefs = {**identity['prefs'], **NETWORK_PREFS}
+    prefs = {**identity['prefs'], **NETWORK_PREFS, **KEEP_PREFS, **MEMORY_PREFS}
     apply_canvas_mode(prefs, env.get('canvas', 'firefox'))
 
     child_env = {k: v for k, v in os.environ.items() if not k.startswith(('CAMOU_CONFIG_', 'CAMOU_PREFS_'))}
@@ -238,25 +282,85 @@ def prepare() -> tuple[dict, dict, dict, dict]:
         child_env['FONTCONFIG_FILE'] = str(FONTS_CONF)
     child_env.update(chunked('CAMOU_CONFIG', json.dumps(config, ensure_ascii=False, separators=(',', ':'))))
     child_env.update(get_pref_env_vars(prefs))
+    # WebGL here is drawn in software (Mesa's llvmpipe), by default on every
+    # core. Camoufox keeps background tabs running as if they were in front,
+    # so one animated page in any tab could take the whole machine from the
+    # other environments. What it draws does not depend on the thread count.
+    child_env.setdefault('LP_NUM_THREADS', '2')
     return env, identity, child_env, prefs
 
 
-def run_once(first: bool = True) -> int:
-    """`first`: the container's first launch, the one that opens the start
-    pages. A browser started again after it was closed restores its session,
-    and the pages would be added to it every time."""
+def start_pages(env: dict) -> list[str]:
+    """The start pages this browser has not opened yet, now counted as
+    opened. Every start restores the tabs of the last one, so a page opened at
+    every start would be one more copy of it each time. An environment that
+    ran before this was kept counts what it names as opened: its tabs have
+    them already."""
+    want = [u for u in env.get('start_urls') or [] if u.startswith(('http://', 'https://'))]
+    try:
+        done = list(json.loads(OPENED.read_text()))
+    except (OSError, ValueError):
+        ran = (PROFILE / 'sessionstore.jsonlz4').exists() or (PROFILE / 'sessionstore-backups').exists()
+        done = list(want) if ran else []
+    new = [u for u in want if u not in done]
+    tmp = OPENED.with_suffix('.tmp')
+    tmp.write_text(json.dumps(done + new, ensure_ascii=False))
+    tmp.replace(OPENED)
+    return new
+
+
+def drop_stale_startup_cache(exe: str) -> None:
+    """Firefox keeps the scripts it compiled from omni.ja in the profile and
+    does not notice an image whose omni.ja is patched differently
+    (patch-omni.py) under the same version: it would go on running the old
+    ones. Dropped whenever the omni.ja the profile last ran with changes."""
+    st = Path(exe).with_name('omni.ja').stat()
+    seen = f'{st.st_size}:{int(st.st_mtime)}'
+    mark = STATE / 'omni-seen'
+    try:
+        if mark.read_text() == seen:
+            return
+    except OSError:
+        pass
+    shutil.rmtree(PROFILE / 'startupCache', ignore_errors=True)
+    mark.write_text(seen)
+
+
+def launch() -> None:
+    """The browser, in place of this process: the loop waiting for it then
+    holds none of the memory that preparing it took."""
     env, identity, child_env, _ = prepare()
+    drop_stale_startup_cache(identity['executable_path'])
     cfg = identity['config']
     if cfg.get('screen.width') and cfg.get('screen.height'):
         set_display(int(cfg['screen.width']), int(cfg['screen.height']))
     wait_for_relay()
-    log(f'starting: exit {env.get("exit_ip")} {env.get("country")} {env["timezone"]}')
+    pages = start_pages(env)
+    log(f'starting: exit {env.get("exit_ip")} {env.get("country")} {env["timezone"]}, {len(pages)} new start page(s)')
     # Firefox's remote stays on so `--open` can hand pages to this browser;
     # it answers only on this container's display, for this profile.
-    cmd = [identity['executable_path'], '-profile', str(PROFILE), *identity['args']]
-    if first:
-        cmd += [u for u in env.get('start_urls') or [] if u.startswith(('http://', 'https://'))]
-    return subprocess.run(cmd, env=child_env).returncode
+    cmd = [identity['executable_path'], '-profile', str(PROFILE), *identity['args'], *pages]
+    sys.stdout.flush()
+    os.execve(cmd[0], cmd, child_env)
+
+
+# --run's exit status when it did not get as far as starting the browser.
+NOT_STARTED = 78
+
+
+def run_loop() -> int:
+    while True:
+        if STAY_DOWN.exists():
+            time.sleep(1)
+            continue
+        code = subprocess.run([sys.executable, __file__, '--run']).returncode
+        if code == NOT_STARTED:
+            time.sleep(15)
+        elif STAY_DOWN.exists():
+            log(f'browser quit ({code}); the environment is stopping')
+        else:
+            log(f'browser exited ({code}); starting it again')
+            time.sleep(2)
 
 
 # What a page sees, read the way a fingerprinting script reads it. The canvas,
@@ -376,6 +480,88 @@ def open_pages(urls: list[str]) -> int:
     return 0
 
 
+def running_browser() -> int:
+    if not IDENTITY.exists():
+        raise SystemExit('this environment has not started its browser yet')
+    pid = browser_pid(json.loads(IDENTITY.read_text())['executable_path'])
+    if pid is None:
+        raise SystemExit('the browser is not running; it comes back on its own a few seconds after it is closed')
+    return pid
+
+
+def alive(pid: int) -> bool:
+    try:
+        # The field after the parenthesised name; a zombie has exited.
+        return Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[0] != 'Z'
+    except (OSError, IndexError):
+        return False
+
+
+def gone(pid: int, seconds: float) -> bool:
+    deadline = time.monotonic() + seconds
+    while alive(pid):
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.2)
+    return True
+
+
+def press(pid: int, keys: str) -> None:
+    """Keys to the browser's window, the one in front if it has several."""
+
+    def xdotool(*args: str) -> str:
+        return subprocess.run(['xdotool', *args], capture_output=True, text=True, timeout=10).stdout
+
+    windows = xdotool('search', '--onlyvisible', '--pid', str(pid)).split()
+    if not windows:
+        raise SystemExit('the browser has no window open')
+    active = xdotool('getactivewindow').strip()
+    window = active if active in windows else windows[-1]
+    r = subprocess.run(
+        ['xdotool', 'windowactivate', '--sync', window, 'key', '--clearmodifiers', keys],
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    if r.returncode != 0:
+        raise SystemExit(f'the browser window did not take the keys: {r.stderr.strip()[-300:]}')
+
+
+def reload_page() -> int:
+    press(running_browser(), 'F5')
+    print(json.dumps({'reloaded': True}))
+    return 0
+
+
+def quit_browser(stay_down: bool) -> int:
+    """Quit the way a person does, so the browser writes its tabs, cookies
+    and saved forms out before it goes; a browser that does not answer is
+    ended instead. The loop starts it again unless `stay_down`: the
+    environment is stopping."""
+    if stay_down:
+        STAY_DOWN.touch()
+    try:
+        pid = running_browser()
+    except SystemExit:
+        print(json.dumps({'quit': 'not running'}))
+        return 0
+    how = 'quit'
+    try:
+        press(pid, 'ctrl+q')
+    except (SystemExit, subprocess.TimeoutExpired) as e:
+        log(f'could not ask the browser to quit: {e}')
+    if not gone(pid, 20):
+        how = 'terminated'
+        os.kill(pid, signal.SIGTERM)
+        if not gone(pid, 5):
+            how = 'killed'
+            os.kill(pid, signal.SIGKILL)
+            gone(pid, 5)
+    log(f'browser {how} on request')
+    print(json.dumps({'quit': how}))
+    return 0
+
+
 def main() -> int:
     if '--open' in sys.argv:
         i = sys.argv.index('--open')
@@ -384,21 +570,22 @@ def main() -> int:
         i = sys.argv.index('--check')
         url = sys.argv[i + 1] if i + 1 < len(sys.argv) else 'https://example.com/'
         return check(url)
-    if '--loop' not in sys.argv:
-        return run_once()
-    first = True
-    while True:
+    if '--reload' in sys.argv:
+        return reload_page()
+    if '--quit' in sys.argv:
+        return quit_browser(stay_down='--stay-down' in sys.argv)
+    if '--loop' in sys.argv:
+        return run_loop()
+    if '--run' in sys.argv:
         try:
-            code = run_once(first)
-            first = False
-            log(f'browser exited ({code}); starting it again')
-            time.sleep(2)
+            launch()
         except SystemExit as e:
             log(f'not starting: {e}')
-            time.sleep(15)
         except Exception as e:  # noqa: BLE001 -- the loop must survive to report
             log(f'not starting: {type(e).__name__}: {e}')
-            time.sleep(15)
+        return NOT_STARTED
+    launch()
+    return 0
 
 
 if __name__ == '__main__':

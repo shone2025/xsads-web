@@ -44,9 +44,32 @@ RUN run=/etc/s6-overlay/s6-rc.d/init-nginx/run \
  && grep -q 'NGINX_CONFIG=/etc/nginx/sites-available/default' "$run" \
  && printf '\nbash /opt/fury/view-auth.sh "${NGINX_CONFIG}"\n' >> "$run"
 
+# launch.py presses keys in the browser's window: reload, and quit so the
+# browser saves its tabs before a stop.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends xdotool \
+ && rm -rf /var/lib/apt/lists/*
+
+# Camoufox's policies turn form history and the password manager off, and a
+# policy locks its prefs. An environment is someone's own browser, which
+# remembers what was typed and offers to save passwords (launch.py,
+# KEEP_PREFS).
+RUN set -e; n=0; \
+    for f in /opt/fury-cache/camoufox/browsers/*/*/distribution/policies.json; do \
+      /opt/camoufox/bin/python -c 'import json, sys; p = json.load(open(sys.argv[1])); [p["policies"].pop(k, None) for k in ("DisableFormHistory", "PasswordManagerEnabled", "OfferToSaveLogins")]; json.dump(p, open(sys.argv[1], "w"), indent=2)' "$f"; \
+      if grep -qE 'DisableFormHistory|PasswordManagerEnabled|OfferToSaveLogins' "$f"; then exit 1; fi; \
+      n=$((n + 1)); \
+    done; \
+    test "$n" -gt 0
+
+COPY web/camoufox/patch-omni.py /opt/fury/patch-omni.py
+RUN /opt/fury/patch-omni.py /opt/fury-cache/camoufox/browsers/*/*/omni.ja \
+ && chmod -R a+rX /opt/fury-cache/camoufox/browsers
+
 COPY web/camoufox/launch.py /opt/fury/launch.py
 COPY web/camoufox/autostart /defaults/autostart
 
 # What the agent may ask of this image: `view`, the ticket above; `open`,
-# launch.py --open. An older image is started without them.
-LABEL dev.fury.web.features="view,open"
+# launch.py --open; `control`, launch.py --reload and --quit. An older image
+# is started without them.
+LABEL dev.fury.web.features="view,open,control"
