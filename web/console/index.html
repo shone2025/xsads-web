@@ -150,6 +150,7 @@ a.link { color:var(--blue); text-decoration:none; margin-right:6px; }
     <button class="small" data-act="bulk" data-k="tags">标签</button>
     <button class="small" data-act="bulk" data-k="settings">启动网址 / 备注 / IP 锁</button>
     <button class="small" data-act="bulk" data-k="assign">从代理池换代理</button>
+<button class="small" data-act="bulk" data-k="engine">切换内核</button>
     <button class="small" data-act="bulk" data-k="export">导出 CSV</button>
     <span class="sep"></span>
     <button class="small danger" data-act="bulk" data-k="delete">删除</button>
@@ -946,6 +947,57 @@ async function askUrls(names) {
   await openUrls(names, urls);
 }
 
+// ---------- engine switch ----------
+const OTHER_ENGINE = { camoufox: 'chromium', chromium: 'camoufox' };
+
+function switchNotes(to, envs) {
+  const restore = envs.filter((e) => (e.archived || []).includes(to));
+  const fresh = envs.length - restore.length;
+  const lines = ['• 正在运行的环境会先停止，切换后自动重新启动。'];
+  if (fresh) {
+    lines.push(`• ${restore.length ? fresh + ' 个环境' : '网站'}会看到一台新设备：重新生成 ${ENGINE[to]} 的指纹，系统和语言不变；代理、IP 锁、分组、标签、备注、启动网址和账号记录都保留。`);
+    if (to === 'chromium') lines.push('• 会把 Firefox 里的 Cookie（包括会话 Cookie）迁移到 Chrome，尽量保留登录状态；但网站看到浏览器和设备都变了，可能要求重新登录或验证。浏览器里保存的密码、扩展和标签页不迁移，需要时从账号记录复制。');
+    else lines.push('• Cookie 和登录状态不迁移，需要重新登录，可以从账号记录复制账号密码。');
+  }
+  if (restore.length) lines.push(`• ${envs.length > 1 ? restore.length + ' 个环境' : '这个环境'}以前用过 ${ENGINE[to]}，会原样恢复当时的数据和指纹（不再迁移 Cookie）。`);
+  lines.push(`• 原来的浏览器数据完整保存在本机，以后切回原内核时原样恢复。`);
+  return lines.join('\n');
+}
+
+async function switchEngine(name, to) {
+  const was = (envOf(name) || {}).status;
+  setBusy(name, '切换内核中');
+  try {
+    const s = await api('/api/envs/switch-engine', { name, engine: to }, 120000);
+    toast(`${name} 已切换到 ${ENGINE[s.to]}` + (s.restored ? '，恢复了以前的数据' : s.cookies_staged ? '，Cookie 会在第一次启动时迁移' : ''), 'ok', 6000);
+  } catch (e) { toast(`${name} 切换内核失败：${errText(e)}`, 'err'); clearBusy(name); await refresh(); return false; }
+  clearBusy(name);
+  await refresh();
+  if (was === 'running') await startEnv(name);
+  return true;
+}
+
+async function switchEngines(names) {
+  const envs = names.map(envOf).filter(Boolean);
+  if (!envs.length) return;
+  let to;
+  if (envs.length === 1) {
+    to = OTHER_ENGINE[envs[0].engine] || 'chromium';
+    const ok = await confirmBox('切换内核', `把 ${envs[0].name} 从 ${ENGINE[envs[0].engine] || envs[0].engine} 切换到 ${ENGINE[to]}：\n\n${switchNotes(to, envs)}`, `切换到 ${ENGINE[to]}`);
+    if (!ok) return;
+  } else {
+    const v = await askForm(`切换 ${envs.length} 个环境的内核`, `<label class="field">切换到<select data-k="to"><option value="chromium">${ENGINE.chromium}</option><option value="camoufox">${ENGINE.camoufox}</option></select></label>
+      <div class="hint" style="white-space:pre-wrap;margin-top:8px">已经是目标内核的环境会跳过。以下按切换到 Chrome 内核说明；切换到 Firefox 内核时不迁移 Cookie。\n${esc(switchNotes('chromium', envs))}</div>`, '开始切换');
+    if (!v) return;
+    to = v.to;
+  }
+  const todo = envs.filter((e) => e.engine !== to).map((e) => e.name);
+  if (todo.length < envs.length) toast(`${envs.length - todo.length} 个环境已经是 ${ENGINE[to]}，已跳过`, 'warn', 4000);
+  let done = 0;
+  await pool(todo, 2, async (n) => { if (await switchEngine(n, to)) done++; });
+  if (todo.length > 1) toast(`内核切换完成：${done} 个成功` + (done < todo.length ? `，${todo.length - done} 个失败` : ''), done === todo.length ? 'ok' : 'warn', 6000);
+}
+
 // ---------- batch operations ----------
 async function runOn(names, kind) {
   const job = {
@@ -1065,6 +1117,7 @@ async function bulk(kind, names = [...state.selected]) {
       return;
     }
     case 'assign': return assignProxies(names);
+    case 'engine': return switchEngines(names);
     case 'export': return exportCsv(names.map(envOf).filter(Boolean));
     case 'delete': {
       const ok = await confirmBox('删除环境', `将删除 ${n} 个环境：\n${names.join('、')}\n\n容器、浏览器资料、Cookie、指纹和账号都会删除，无法恢复。`, '永久删除', true);
@@ -1104,6 +1157,13 @@ async function loadAccounts() {
   renderDrawer();
 }
 
+function cookieImport(e) {
+  const c = e.cookie_import;
+  if (!c || e.engine !== 'chromium') return '';
+  if (c.error) return `<div class="sub warn">从 Firefox 迁移 Cookie 失败：${esc(c.error)}</div>`;
+  return `<div class="sub">已从 Firefox 迁移 ${esc(c.imported)} 个 Cookie${c.skipped ? `（${esc(c.skipped)} 个已过期或属于隔离容器，未迁移）` : ''}${c.failed ? `，${esc(c.failed)} 个被 Chrome 拒绝` : ''}</div>`;
+}
+
 function renderDrawer() {
   const e = envOf(state.drawer);
   if (!e) { $('#drawer').innerHTML = '<p class="sub">该环境已不存在。</p><button data-act="close-drawer">关闭</button>'; return; }
@@ -1135,7 +1195,7 @@ function renderDrawer() {
     ${older}
     <div class="kv" style="margin-top:10px">
       <div>分组</div><div>${esc(e.group || '未分组')}</div>
-      <div>内核</div><div>${esc(ENGINE[e.engine] || e.engine || '?')}（创建后固定）</div>
+      <div>内核</div><div>${esc(ENGINE[e.engine] || e.engine || '?')} <button class="small" data-act="switch-engine" data-name="${esc(e.name)}" ${busy ? 'disabled' : ''}>切换到 ${esc(ENGINE[OTHER_ENGINE[e.engine]] || '')}</button>${cookieImport(e)}</div>
       <div>系统</div><div>${esc(OS[e.os] || e.os || '?')}（创建后固定）</div>
       <div>语言</div><div>${esc(e.locale || '首次启动时按出口国家确定')}</div>
       <div>Canvas</div><div>${esc(CANVAS[e.canvas] || e.canvas || '—')}</div>
@@ -1912,6 +1972,7 @@ const actions = {
   'live-restart-browser': () => state.live && browserAction(state.live.name, 'restart'),
   'reload-page': (name) => browserAction(name, 'reload'),
   'restart-browser': (name) => browserAction(name, 'restart'),
+  'switch-engine': (name) => switchEngines([name]),
   'wall-retry': (name, el) => {
     const box = el.closest('.tile-err');
     if (!box) return;

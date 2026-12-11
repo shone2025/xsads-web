@@ -37,6 +37,9 @@ FONT_DIR = STATE / 'fonts'
 FONTS_CONF = STATE / 'fonts.conf'
 LOG = STATE / 'launch.log'
 OPENED = STATE / 'start-urls-opened.json'
+COOKIE_IMPORT = STATE / 'import' / 'firefox-cookies.sqlite'
+SESSION_IMPORT = STATE / 'import' / 'firefox-session.jsonlz4'
+IMPORT_RESULT = STATE / 'cookie-import.json'
 PROFILE = Path('/config/profile')
 STAY_DOWN = Path('/tmp/fury-stay-down')
 RELAY = ('127.0.0.1', 8080)
@@ -330,12 +333,171 @@ def drop_stale_locks() -> None:
             p.unlink()
 
 
+def mozlz4(path: Path) -> bytes:
+    """A Firefox .jsonlz4 file: a magic, the size, then one LZ4 block. The
+    image has no lz4 module, and a block is a few lines to undo."""
+    b = path.read_bytes()
+    if b[:8] != b'mozLz40\0':
+        raise ValueError(f'{path.name} is not a mozLz4 file')
+    src, i, n, dst = b[12:], 0, len(b) - 12, bytearray()
+    while i < n:
+        token = src[i]
+        i += 1
+        lit = token >> 4
+        if lit == 15:
+            while True:
+                x = src[i]
+                i += 1
+                lit += x
+                if x != 255:
+                    break
+        dst += src[i : i + lit]
+        i += lit
+        if i >= n:
+            break
+        off = src[i] | (src[i + 1] << 8)
+        i += 2
+        m = token & 15
+        if m == 15:
+            while True:
+                x = src[i]
+                i += 1
+                m += x
+                if x != 255:
+                    break
+        m += 4
+        s = len(dst) - off
+        if off >= m:
+            dst += dst[s : s + m]
+        else:
+            for k in range(m):
+                dst.append(dst[s + k])
+    return bytes(dst)
+
+
+def devtools_cookie(name, value, host, path, secure, http_only, same_site, expires=None) -> dict:
+    c = {'name': name, 'value': value, 'path': path or '/', 'secure': bool(secure), 'httpOnly': bool(http_only)}
+    if expires is not None:
+        c['expires'] = expires
+    if host.startswith('.'):
+        c['domain'] = host
+    else:
+        # A url and no domain is how DevTools makes a host-only cookie.
+        c['url'] = f'{"https" if secure else "http"}://{host}{c["path"]}'
+    # 0 none, 1 lax, 2 strict; 256 is "not set", which Chrome reads as lax
+    # by itself. Chrome refuses SameSite=None without Secure.
+    if same_site == 1:
+        c['sameSite'] = 'Lax'
+    elif same_site == 2:
+        c['sameSite'] = 'Strict'
+    elif same_site == 0 and secure:
+        c['sameSite'] = 'None'
+    return c
+
+
+def firefox_cookies(db: Path, session: Path) -> tuple[list[dict], int]:
+    """Firefox's cookies as DevTools' Network.setCookies takes them, and how
+    many were left out: expired ones, and those Firefox keeps apart by
+    container or partition, which a plain Chrome profile has no place for.
+    Lasting cookies are in cookies.sqlite; session cookies only in the
+    session file, which Firefox restores them from."""
+    import sqlite3
+
+    out, skipped, seen = [], 0, set()
+    if db.exists():
+        con = sqlite3.connect(str(db))
+        try:
+            rows = con.execute(
+                'SELECT name, value, host, path, expiry, isSecure, isHttpOnly, sameSite, originAttributes FROM moz_cookies'
+            ).fetchall()
+        finally:
+            con.close()
+        now = time.time()
+        for name, value, host, path, expiry, secure, http_only, same_site, origin in rows:
+            # Older Firefox kept seconds; newer ones keep milliseconds.
+            expires = expiry / 1000 if expiry > 10**11 else expiry
+            if origin or not host or expires <= now:
+                skipped += 1
+                continue
+            seen.add((host, name, path))
+            out.append(devtools_cookie(name, value, host, path, secure, http_only, same_site, expires))
+    if session.exists():
+        for c in json.loads(mozlz4(session)).get('cookies') or []:
+            o = c.get('originAttributes') or {}
+            apart = o.get('userContextId') or o.get('privateBrowsingId') or o.get('partitionKey') or o.get('firstPartyDomain')
+            key = (c.get('host') or '', c.get('name') or '', c.get('path') or '/')
+            if apart or not key[0] or key in seen:
+                skipped += 1
+                continue
+            seen.add(key)
+            out.append(devtools_cookie(key[1], c.get('value') or '', key[0], key[2], c.get('secure'), c.get('httponly'), c.get('sameSite', 256)))
+    return out, skipped
+
+def import_cookies(child_env: dict) -> None:
+    """Firefox's cookies, left here by a switch from the Firefox engine
+    (agent/src/web.rs, switch_engine), written into this profile by the
+    browser itself through DevTools, so the database has Chrome's own schema
+    and encryption. Runs once, before the profile's first real start."""
+    if not COOKIE_IMPORT.parent.exists():
+        return
+    from playwright.sync_api import sync_playwright
+
+    result = {'at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
+    try:
+        cookies, skipped = firefox_cookies(COOKIE_IMPORT, SESSION_IMPORT)
+        failed = 0
+        with sync_playwright() as p:
+            ctx = p.chromium.launch_persistent_context(
+                str(PROFILE),
+                executable_path=EXE,
+                headless=True,
+                env=child_env,
+                args=[
+                    # No network is needed, and none is to be had.
+                    f'--proxy-server=http://{RELAY[0]}:{RELAY[1]}',
+                    '--host-resolver-rules=MAP * ~NOTFOUND',
+                    '--password-store=basic',
+                    '--no-first-run',
+                    *extra_args(),
+                ],
+                ignore_default_args=['--enable-automation'],
+            )
+            try:
+                page = ctx.pages[0] if ctx.pages else ctx.new_page()
+                cdp = ctx.new_cdp_session(page)
+                for i in range(0, len(cookies), 200):
+                    batch = cookies[i : i + 200]
+                    try:
+                        cdp.send('Network.setCookies', {'cookies': batch})
+                    except Exception:
+                        # One cookie Chrome refuses fails the batch: one by one.
+                        for c in batch:
+                            try:
+                                cdp.send('Network.setCookies', {'cookies': [c]})
+                            except Exception:
+                                failed += 1
+                stored = len(cdp.send('Network.getAllCookies')['cookies'])
+            finally:
+                ctx.close()
+        result.update(imported=len(cookies) - failed, skipped=skipped, failed=failed, stored=stored)
+        log(f'imported {result["imported"]} cookies from Firefox ({skipped} expired or partitioned, {failed} refused by Chrome)')
+    except Exception as e:  # noqa: BLE001 -- the browser starts either way
+        result['error'] = f'{type(e).__name__}: {e}'
+        log(f'could not import the cookies from Firefox: {result["error"]}')
+    shutil.rmtree(COOKIE_IMPORT.parent, ignore_errors=True)
+    # The headless run's session is not one to restore, and its presence
+    # would read as "started before" (start_pages).
+    shutil.rmtree(PROFILE / 'Default' / 'Sessions', ignore_errors=True)
+    IMPORT_RESULT.write_text(json.dumps(result))
+
+
 def launch() -> None:
     env, identity, child_env = prepare()
     link_fonts(identity)
     set_display(*identity['screen'])
     if browser_pid() is None:
         drop_stale_locks()
+        import_cookies(child_env)
     set_prefs()
     wait_for_relay()
     pages = start_pages(env)

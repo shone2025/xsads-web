@@ -2,7 +2,7 @@
 
 每个环境是一个跑在 Docker 里的 Linux 浏览器，以网页形式打开（KasmVNC），所以任何设备上的浏览器都能操作它。环境有自己的代理出口、自己的固定指纹和自己的数据目录。
 
-两种内核，创建环境时选择，**创建后不可改**：
+两种内核，创建环境时选择，之后可以切换（见下文“切换内核”）：
 
 | 内核 | 浏览器 | 适合 |
 | --- | --- | --- |
@@ -66,7 +66,7 @@ fury-agent web stop --name shop-01      # 先让浏览器正常退出（保存�
 | --- | --- |
 | `--name` | 1-40 个字符，只能是 a-z、0-9、`-` |
 | `--proxy` | `socks5://`、`http://` 等，带账号密码写在 URL 里。首次必填，之后沿用 |
-| `--engine camoufox\|chromium` | 内核，默认 `camoufox`，**创建后不可改**（指纹按内核生成） |
+| `--engine camoufox\|chromium` | 内核，默认 `camoufox`。指纹按内核生成，之后用 `web engine` 切换（见“切换内核”） |
 | `--os windows\|macos\|linux` | 环境声称的系统，**创建后不可改**（字体、显卡、语音都属于这个系统） |
 | `--canvas firefox\|random\|seed` | Canvas 读取方式，见下文。Firefox 内核默认 `firefox`，可随时改；Chrome 内核只有 `seed` |
 | `--listen` / `--port` | 网页端监听地址和端口，默认 `127.0.0.1:3000` |
@@ -219,6 +219,23 @@ Camoufox 上游已经移除了按种子固定的 Canvas/音频噪声（`canvas:s
 - 不同环境的音频指纹只有很小的噪声差别（种子不同，原始渲染相同）。
 - 镜像升级 fingerprint-chromium 主版本后，UA 版本会跟着变；种子不变，Canvas 等噪声是否保持不变由上游决定，发布说明里会写明。
 
+### 切换内核
+
+已有环境可以换到另一个内核：控制台详情里“内核”一行的“切换到 Chrome 内核 / 切换到 Firefox 内核”，或勾选多个环境后在操作条里点“切换内核”。命令行：
+
+```sh
+fury-agent web engine --name shop-01 --engine chromium
+```
+
+切换时：
+
+- 正在运行的环境先正常停止（控制台切换完会自动再启动；命令行不会）。
+- 原内核的 `data/`（浏览器资料、指纹）整个改名为 `data-<原内核>/` 保存，不做任何转换。以后切回这个内核时原样恢复，指纹和登录状态都和切换前一样。
+- 新内核如果以前用过，同样恢复当时的 `data-<新内核>/`；没用过就在下次启动时生成新指纹，系统和语言不变。
+- 代理、IP 锁、端口、分组、标签、备注、启动网址、账号记录都保留。Canvas 模式换成新内核的默认值（切回时恢复原来的设置）。
+- **从 Firefox 切到 Chrome 时迁移 Cookie**：Firefox 的 `cookies.sqlite`（长期 Cookie）和 `sessionstore.jsonlz4`（会话 Cookie，Firefox 只把它们存在这里）复制到新的 `data/fury/import/`，Chrome 内核第一次启动前用浏览器自己的 DevTools 接口写入，所以数据库格式和加密都是 Chrome 原生的。结果写在 `data/fury/cookie-import.json`，详情里会显示迁移了多少个。不迁移的：已过期的 Cookie、Firefox 容器或分区里的 Cookie，以及保存的密码、扩展、标签页、本地存储。从 Chrome 切到 Firefox 不迁移 Cookie。
+
+迁移 Cookie 只是尽量保留登录状态。网站看到的浏览器和设备指纹都变了，很多网站会因此要求重新登录或验证，这是正常现象。
 ### 自检
 
 用同一份指纹无头启动第二个浏览器（临时配置文件，不影响正在运行的那个），经代理打开页面，输出网页能看到的值：
@@ -245,6 +262,7 @@ docker exec -u abc -e HOME=/config fury-web-shop-02-browser \
 ├── password        网页端密码（0600）
 ├── desktop.env     传给桌面容器的账号和画面票据（0600）
 ├── view-ticket     控制台显示画面用的票据（0600）
+├── data-<内核>/    切换内核后，原内核的 data/ 存在这里，切回时恢复
 └── data/           挂载为容器的 /config
     ├── fury/identity.json   固定指纹
     ├── fury/fonts.conf

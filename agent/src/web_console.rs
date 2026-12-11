@@ -438,6 +438,28 @@ async fn route(st: &State, method: &str, path: &str, p: Value) -> anyhow::Result
             web::stop_env(&name).await?;
             Ok(json!({ "stopped": name }))
         }
+        ("POST", "/api/envs/switch-engine") => {
+            let name = existing(&p)?;
+            let to = str_of(&p, "engine")
+                .ok_or_else(|| anyhow::anyhow!("engine is required"))?
+                .to_string();
+            anyhow::ensure!(
+                web::ENGINES.contains(&to.as_str()),
+                "engine: one of {}",
+                web::ENGINES.join(", ")
+            );
+            anyhow::ensure!(
+                web::engine_image_present(&to).await,
+                "the {to} image is not on this machine yet; download it from the setup panel first"
+            );
+            anyhow::ensure!(
+                web::engine_of(&name)? != to,
+                "{name} already runs the {to} engine"
+            );
+            let _busy = st.claim(&name)?;
+            web::stop_env(&name).await?;
+            Ok(serde_json::to_value(web::switch_engine(&name, &to)?)?)
+        }
         ("POST", "/api/envs/delete") => {
             let name = existing(&p)?;
             let _busy = st.claim(&name)?;

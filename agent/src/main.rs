@@ -148,7 +148,7 @@ async fn main() -> anyhow::Result<()> {
                      Run an environment in Docker, shown as a web page (web/README.md).\n      \
                      A restart may leave out --proxy: the last one is kept.\n        \
                        --os windows|macos|linux  OS it claims; fixed at creation (default windows)\n        \
-                       --engine camoufox|chromium  browser engine, fixed at creation (default camoufox)\n        \
+                       --engine camoufox|chromium  browser engine (default camoufox); web engine changes it\n        \
                        --canvas firefox|random   Camoufox's canvas readback: Firefox's own noise or random\n        \
                                                  (default firefox); chromium has one mode, seed\n        \
                        --listen ADDR             host address of the page (default 127.0.0.1)\n        \
@@ -156,6 +156,9 @@ async fn main() -> anyhow::Result<()> {
                        --accept-new-ip           start although the exit is not the one the IP lock holds\n  \
                    fury-agent web stop --name NAME\n      \
                      Remove its containers; its data stays.\n  \
+                   fury-agent web engine --name NAME --engine camoufox|chromium\n      \
+                     Switch to the other engine (stops it first). The old engine's data is\n      \
+                     archived and comes back on switching back; Firefox's cookies go to Chrome.\n  \
                    fury-agent web list\n  \
                    fury-agent web check --name NAME | --proxy URL\n      \
                      Check a proxy step by step: reach, tunnel, exit, network, IP lock.\n  \

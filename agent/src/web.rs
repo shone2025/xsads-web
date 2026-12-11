@@ -28,6 +28,8 @@
 //! - `env.json`: what the browser image's launcher reads, written at start.
 //! - `password`, `desktop.env`: the desktop's login.
 //! - `data/`: the profile.
+//! - `data-<engine>/`: an engine's `data/`, kept while the environment runs
+//!   another engine (switch_engine) and brought back on switching back.
 //!
 //! The web console (web_console.rs) drives the same functions as the CLI.
 
@@ -35,7 +37,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use anyhow::Context as _;
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use tokio::process::Command;
 
 /// The relay image's uid. The firewall lets this uid, and no other, out, so
@@ -53,8 +57,8 @@ const LABEL: &str = "dev.fury.web";
 /// On the browser image and copied to its container at start (image_features).
 const FEATURES_LABEL: &str = "dev.fury.web.features";
 /// `camoufox` (Firefox, web/camoufox) and `chromium` (fingerprint-chromium,
-/// web/chromium). An environment keeps the engine it was created with: its
-/// profile is that browser's.
+/// web/chromium). An environment keeps its engine from start to start: its
+/// profile is that browser's. switch_engine moves it to the other one.
 pub const ENGINES: &[&str] = &["camoufox", "chromium"];
 pub const DEFAULT_ENGINE: &str = "camoufox";
 pub const OSES: &[&str] = &["windows", "macos", "linux"];
@@ -272,13 +276,34 @@ pub async fn cmd(args: &[String]) -> anyhow::Result<()> {
             println!("{name}: stopped; its data stays in {}", env_dir(&name)?.join("data").display());
             Ok(())
         }
+        Some("engine") => {
+            let name = required_name(&args[1..])?;
+            let to = opt(&args[1..], "--engine")
+                .ok_or_else(|| anyhow::anyhow!("--engine camoufox|chromium is required"))?;
+            one_of("engine", &to, ENGINES)?;
+            anyhow::ensure!(
+                engine_image_present(&to).await,
+                "the {to} image is not on this machine yet; `fury-agent web setup` downloads it"
+            );
+            anyhow::ensure!(engine_of(&name)? != to, "{name} already runs the {to} engine");
+            stop_env(&name).await?;
+            let s = switch_engine(&name, &to)?;
+            println!(
+                "{name}: {} -> {}{}{}; start it to use the new engine",
+                s.from,
+                s.to,
+                if s.restored { ", its earlier data restored" } else { ", a new machine is drawn at the next start" },
+                if s.cookies_staged { ", Firefox's cookies are imported then" } else { "" }
+            );
+            Ok(())
+        }
         Some("list") => cli_list().await,
         Some("check") => cli_check(&args[1..]).await,
         Some("console") => crate::web_console::run(&args[1..]).await,
         Some("setup") => crate::web_setup::cli_setup(&args[1..]).await,
         Some("open") => crate::web_setup::cli_open(&args[1..]).await,
         _ => anyhow::bail!(
-            "usage: fury-agent web start|stop|list|check|console|setup|open; `fury-agent` alone prints the options"
+            "usage: fury-agent web start|stop|engine|list|check|console|setup|open; `fury-agent` alone prints the options"
         ),
     }
 }
@@ -1251,6 +1276,173 @@ pub fn set_proxy(name: &str, proxy: &str) -> anyhow::Result<()> {
     write_secret(&dir.join("upstream"), &proxy)
 }
 
+/// Where an engine's `data/` waits while the environment runs another one.
+fn archived_data(dir: &Path, engine: &str) -> PathBuf {
+    dir.join(format!("data-{engine}"))
+}
+
+/// Kept at the root of an archived `data/`: what env.json said for that
+/// engine, so switching back gives the same settings back.
+const ARCHIVE_NOTE: &str = "fury-engine.json";
+
+/// Firefox's cookie database, for the Chrome engine's launcher to import on
+/// its first start (web/chromium/launch.py, import_cookies).
+const COOKIE_IMPORT: &str = "fury/import/firefox-cookies.sqlite";
+
+#[derive(Debug, Serialize)]
+pub struct Switched {
+    pub name: String,
+    pub from: String,
+    pub to: String,
+    /// The engine's own data from an earlier switch came back.
+    pub restored: bool,
+    /// Firefox's cookies wait for the Chrome engine's first start.
+    pub cookies_staged: bool,
+}
+
+/// Moves a stopped environment to another engine. The current engine's
+/// `data/` (profile, identity) is archived whole, never converted; an archive
+/// the target engine left earlier comes back as it was, and otherwise the
+/// target draws a new machine of the same OS and locale on its next start.
+/// From Firefox to Chrome, Firefox's cookies are handed over for import.
+pub fn switch_engine(name: &str, to: &str) -> anyhow::Result<Switched> {
+    ensure_name(name)?;
+    switch_engine_in(&env_dir(name)?, name, to)
+}
+
+fn switch_engine_in(dir: &Path, name: &str, to: &str) -> anyhow::Result<Switched> {
+    one_of("engine", to, ENGINES)?;
+    let dir = dir.to_path_buf();
+    anyhow::ensure!(dir.is_dir(), "no environment called {name}");
+    let mut meta = read_meta(&dir)?;
+    let Some(mut env) = read_env(&dir)? else {
+        // Never started: nothing was drawn yet, so this is still a choice.
+        let from = meta.engine.clone().unwrap_or_else(|| DEFAULT_ENGINE.into());
+        meta.engine = Some(to.into());
+        if meta.canvas.as_deref().is_some_and(|c| !canvas_modes(to).contains(&c)) {
+            meta.canvas = None;
+        }
+        write_meta(&dir, &meta)?;
+        return Ok(Switched {
+            name: name.into(),
+            from,
+            to: to.into(),
+            restored: false,
+            cookies_staged: false,
+        });
+    };
+    let from = env.engine.clone();
+    anyhow::ensure!(from != to, "{name} already runs the {to} engine");
+    let data = dir.join("data");
+    let from_archive = archived_data(&dir, &from);
+    anyhow::ensure!(
+        !from_archive.exists(),
+        "{} already exists; move it away before switching {name} again",
+        from_archive.display()
+    );
+    let to_archive = archived_data(&dir, to);
+
+    if data.exists() {
+        std::fs::write(
+            data.join(ARCHIVE_NOTE),
+            serde_json::to_vec_pretty(&json!({ "canvas": env.canvas }))?,
+        )?;
+        std::fs::rename(&data, &from_archive)
+            .with_context(|| format!("could not archive {}", data.display()))?;
+    }
+    let undo = |e: anyhow::Error| -> anyhow::Error {
+        if from_archive.exists() && !data.exists() {
+            let _ = std::fs::rename(&from_archive, &data);
+        }
+        e
+    };
+
+    let restored = to_archive.is_dir();
+    let mut canvas = canvas_modes(to)[0].to_string();
+    let mut cookies_staged = false;
+    if restored {
+        std::fs::rename(&to_archive, &data)
+            .with_context(|| format!("could not restore {}", to_archive.display()))
+            .map_err(undo)?;
+        let note = data.join(ARCHIVE_NOTE);
+        if let Some(c) = std::fs::read(&note)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .and_then(|v| v["canvas"].as_str().map(str::to_string))
+            .filter(|c| canvas_modes(to).contains(&c.as_str()))
+        {
+            canvas = c;
+        }
+        let _ = std::fs::remove_file(note);
+    } else {
+        std::fs::create_dir_all(data.join("fury"))
+            .map_err(anyhow::Error::from)
+            .map_err(undo)?;
+        if from == "camoufox" && to == "chromium" {
+            cookies_staged = stage_firefox_cookies(&from_archive.join("profile"), &data)
+                .map_err(undo)?;
+        }
+    }
+
+    env.engine = to.into();
+    env.canvas = canvas.clone();
+    std::fs::write(dir.join("env.json"), serde_json::to_vec_pretty(&env)?)?;
+    meta.engine = Some(to.into());
+    meta.canvas = Some(canvas);
+    write_meta(&dir, &meta)?;
+    Ok(Switched {
+        name: name.into(),
+        from,
+        to: to.into(),
+        restored,
+        cookies_staged,
+    })
+}
+
+/// Copies Firefox's cookies where the Chrome engine's launcher looks for
+/// them: the database with its write-ahead log (whatever was written since
+/// the last checkpoint), and the session file, the only place Firefox keeps
+/// session cookies -- it restores them from there. The file a clean quit
+/// writes, or else the one it keeps while running. False when there is none.
+fn stage_firefox_cookies(profile: &Path, data: &Path) -> anyhow::Result<bool> {
+    let dest = data.join(COOKIE_IMPORT);
+    let dir = dest.parent().expect("has a parent");
+    let mut staged = false;
+    for (src, name) in [
+        (profile.join("cookies.sqlite"), "firefox-cookies.sqlite"),
+        (profile.join("cookies.sqlite-wal"), "firefox-cookies.sqlite-wal"),
+    ] {
+        if src.is_file() {
+            std::fs::create_dir_all(dir)?;
+            std::fs::copy(&src, dir.join(name))?;
+            staged = true;
+        }
+    }
+    let session = [
+        profile.join("sessionstore.jsonlz4"),
+        profile.join("sessionstore-backups/recovery.jsonlz4"),
+    ]
+    .into_iter()
+    .find(|p| p.is_file());
+    if let Some(s) = session {
+        std::fs::create_dir_all(dir)?;
+        std::fs::copy(&s, dir.join("firefox-session.jsonlz4"))?;
+        staged = true;
+    }
+    Ok(staged)
+}
+
+/// What the Chrome engine's launcher wrote after importing Firefox's cookies.
+fn cookie_import(dir: &Path) -> Option<Value> {
+    let b = std::fs::read(dir.join("data/fury/cookie-import.json")).ok()?;
+    serde_json::from_slice(&b).ok()
+}
+
+/// Whether the image an engine starts from is on this machine.
+pub async fn engine_image_present(engine: &str) -> bool {
+    let image = browser_image(engine);
+    image.contains('/') || image_present(&image).await
+}
 /// Its containers and its directory, profile included.
 pub async fn delete_env(name: &str) -> anyhow::Result<()> {
     stop_env(name).await?;
@@ -1341,6 +1533,10 @@ pub struct Summary {
     pub tags: Vec<String>,
     pub group: String,
     pub accounts: usize,
+    /// Engines whose data waits in a `data-<engine>/` archive.
+    pub archived: Vec<String>,
+    /// The Chrome engine's import of Firefox's cookies, once it ran.
+    pub cookie_import: Option<Value>,
     /// What the running desktop supports (`view`, `open`); empty when it is
     /// not running or was started from an older image.
     pub features: Vec<String>,
@@ -1387,6 +1583,12 @@ pub fn summary(name: &str, states: Option<&HashMap<String, Container>>) -> anyho
         tags: meta.tags,
         group: meta.group,
         accounts: meta.accounts.len(),
+        archived: ENGINES
+            .iter()
+            .filter(|e| archived_data(&dir, e).is_dir())
+            .map(|e| e.to_string())
+            .collect(),
+        cookie_import: cookie_import(&dir),
         features: states
             .and_then(|s| s.get(&browser_container(name)))
             .filter(|c| c.state == "running")
@@ -1695,6 +1897,79 @@ mod tests {
         let env: EnvFile = serde_json::from_str(old).unwrap();
         assert_eq!(env.canvas, "firefox");
         assert!(env.start_urls.is_empty());
+    }
+
+    #[test]
+    fn switching_engines_archives_data_restores_it_and_stages_cookies() {
+        let dir = std::env::temp_dir().join(format!("fury-switch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("data/profile")).unwrap();
+        std::fs::create_dir_all(dir.join("data/fury")).unwrap();
+        std::fs::write(dir.join("data/fury/identity.json"), "firefox machine").unwrap();
+        std::fs::write(dir.join("data/profile/cookies.sqlite"), "db").unwrap();
+        std::fs::write(dir.join("data/profile/cookies.sqlite-wal"), "wal").unwrap();
+        std::fs::create_dir_all(dir.join("data/profile/sessionstore-backups")).unwrap();
+        std::fs::write(dir.join("data/profile/sessionstore-backups/recovery.jsonlz4"), "session").unwrap();
+        let env = EnvFile {
+            name: "a".into(),
+            engine: "camoufox".into(),
+            os: "macos".into(),
+            locale: "de-DE".into(),
+            canvas: "random".into(),
+            created_at: "2026-01-01T00:00:00Z".into(),
+            exit_ip: None,
+            country: None,
+            timezone: "UTC".into(),
+            location: None,
+            start_urls: vec![],
+        };
+        std::fs::write(dir.join("env.json"), serde_json::to_vec(&env).unwrap()).unwrap();
+        write_meta(&dir, &Meta { engine: Some("camoufox".into()), ..Meta::default() }).unwrap();
+
+        let s = switch_engine_in(&dir, "a", "chromium").unwrap();
+        assert!(!s.restored && s.cookies_staged);
+        let now = read_env(&dir).unwrap().unwrap();
+        assert_eq!((now.engine.as_str(), now.canvas.as_str()), ("chromium", "seed"));
+        assert_eq!((now.os.as_str(), now.locale.as_str()), ("macos", "de-DE"));
+        assert_eq!(read_meta(&dir).unwrap().engine.as_deref(), Some("chromium"));
+        // A new machine is drawn: no identity, only the cookies to import.
+        assert!(!dir.join("data/fury/identity.json").exists());
+        assert_eq!(std::fs::read(dir.join("data").join(COOKIE_IMPORT)).unwrap(), b"db");
+        assert_eq!(std::fs::read(dir.join("data/fury/import/firefox-cookies.sqlite-wal")).unwrap(), b"wal");
+        assert_eq!(std::fs::read(dir.join("data/fury/import/firefox-session.jsonlz4")).unwrap(), b"session");
+        assert!(dir.join("data-camoufox/fury/identity.json").exists());
+        assert!(switch_engine_in(&dir, "a", "chromium").is_err());
+        assert!(switch_engine_in(&dir, "a", "webkit").is_err());
+
+        std::fs::write(dir.join("data/fury/identity.json"), "chrome machine").unwrap();
+        let back = switch_engine_in(&dir, "a", "camoufox").unwrap();
+        assert!(back.restored && !back.cookies_staged);
+        let now = read_env(&dir).unwrap().unwrap();
+        assert_eq!((now.engine.as_str(), now.canvas.as_str()), ("camoufox", "random"));
+        assert_eq!(std::fs::read(dir.join("data/fury/identity.json")).unwrap(), b"firefox machine");
+        assert!(!dir.join("data").join(ARCHIVE_NOTE).exists());
+        assert!(!dir.join("data-camoufox").exists());
+
+        // And forward again: Chrome's own data comes back, no second import.
+        let again = switch_engine_in(&dir, "a", "chromium").unwrap();
+        assert!(again.restored && !again.cookies_staged);
+        assert_eq!(std::fs::read(dir.join("data/fury/identity.json")).unwrap(), b"chrome machine");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_environment_that_never_started_just_changes_its_choice() {
+        let dir = std::env::temp_dir().join(format!("fury-switch-new-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        write_meta(&dir, &Meta { canvas: Some("random".into()), ..Meta::default() }).unwrap();
+        let s = switch_engine_in(&dir, "b", "chromium").unwrap();
+        assert_eq!((s.from.as_str(), s.to.as_str()), ("camoufox", "chromium"));
+        let m = read_meta(&dir).unwrap();
+        assert_eq!(m.engine.as_deref(), Some("chromium"));
+        assert_eq!(m.canvas, None);
+        assert!(!dir.join("data").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
