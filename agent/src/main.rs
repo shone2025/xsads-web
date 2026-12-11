@@ -148,8 +148,9 @@ async fn main() -> anyhow::Result<()> {
                      Run an environment in Docker, shown as a web page (web/README.md).\n      \
                      A restart may leave out --proxy: the last one is kept.\n        \
                        --os windows|macos|linux  OS it claims; fixed at creation (default windows)\n        \
-                       --engine camoufox         browser engine (default camoufox)\n        \
-                       --canvas firefox|random   canvas readback: Firefox's own noise or random (default firefox)\n        \
+                       --engine camoufox|chromium  browser engine, fixed at creation (default camoufox)\n        \
+                       --canvas firefox|random   Camoufox's canvas readback: Firefox's own noise or random\n        \
+                                                 (default firefox); chromium has one mode, seed\n        \
                        --listen ADDR             host address of the page (default 127.0.0.1)\n        \
                        --port N                  host port of the page (default: the first free from 3000, kept)\n        \
                        --accept-new-ip           start although the exit is not the one the IP lock holds\n  \

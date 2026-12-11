@@ -52,9 +52,16 @@ pub const DEFAULT_LISTEN: &str = "127.0.0.1";
 const LABEL: &str = "dev.fury.web";
 /// On the browser image and copied to its container at start (image_features).
 const FEATURES_LABEL: &str = "dev.fury.web.features";
-pub const ENGINES: &[&str] = &["camoufox"];
+/// `camoufox` (Firefox, web/camoufox) and `chromium` (fingerprint-chromium,
+/// web/chromium). An environment keeps the engine it was created with: its
+/// profile is that browser's.
+pub const ENGINES: &[&str] = &["camoufox", "chromium"];
+pub const DEFAULT_ENGINE: &str = "camoufox";
 pub const OSES: &[&str] = &["windows", "macos", "linux"];
+/// Camoufox's canvas modes.
 pub const CANVAS_MODES: &[&str] = &["firefox", "random"];
+/// fingerprint-chromium has one: noise fixed by the environment's seed.
+pub const CHROMIUM_CANVAS_MODES: &[&str] = &["seed"];
 const NAME_RULE: &str = "a name takes 1-40 characters of a-z, 0-9 and '-', not starting with '-'";
 
 /// `env.json`: what the browser image's launcher reads.
@@ -91,6 +98,37 @@ fn default_canvas() -> String {
     "firefox".into()
 }
 
+/// The canvas modes an engine has; the first is its default.
+pub fn canvas_modes(engine: &str) -> &'static [&'static str] {
+    match engine {
+        "chromium" => CHROMIUM_CANVAS_MODES,
+        _ => CANVAS_MODES,
+    }
+}
+
+/// The interpreter that runs launch.py in an engine's image.
+fn launcher(engine: &str) -> &'static str {
+    match engine {
+        "chromium" => "/opt/fury-py/bin/python",
+        _ => "/opt/camoufox/bin/python",
+    }
+}
+
+/// The platform an engine's image is published for when it is not every one
+/// Docker runs on: fingerprint-chromium has x86_64 Linux builds only, which
+/// Docker Desktop on Apple silicon runs under emulation.
+pub fn image_platform(engine: &str) -> Option<&'static str> {
+    (engine == "chromium").then_some("linux/amd64")
+}
+
+/// [`image_platform`] for one of [`default_images`].
+pub fn platform_of_image(image: &str) -> Option<&'static str> {
+    ENGINES
+        .iter()
+        .find(|e| browser_image(e) == image)
+        .and_then(|e| image_platform(e))
+}
+
 /// `meta.json`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Meta {
@@ -112,6 +150,8 @@ pub struct Meta {
     /// from then on.
     #[serde(default)]
     pub os: Option<String>,
+    #[serde(default)]
+    pub engine: Option<String>,
     #[serde(default)]
     pub canvas: Option<String>,
     #[serde(default)]
@@ -144,6 +184,7 @@ impl Default for Meta {
             ip_lock: true,
             locked_ip: None,
             os: None,
+            engine: None,
             canvas: None,
             start_urls: Vec::new(),
             notes: String::new(),
@@ -762,16 +803,32 @@ pub async fn start_env(o: StartOpts) -> anyhow::Result<Started> {
     if saved_proxy.as_deref().is_some_and(|s| s != proxy) {
         meta.locked_ip = None;
     }
-    let engine = o.engine.clone().unwrap_or_else(|| "camoufox".into());
-    one_of("engine", &engine, ENGINES)?;
     let previous = read_env(&dir)?;
+    let engine = match &previous {
+        Some(p) => {
+            if let Some(e) = &o.engine {
+                anyhow::ensure!(
+                    &p.engine == e,
+                    "{name} was created with {}; its profile is that engine's",
+                    p.engine
+                );
+            }
+            p.engine.clone()
+        }
+        None => o
+            .engine
+            .clone()
+            .or_else(|| meta.engine.clone())
+            .unwrap_or_else(|| DEFAULT_ENGINE.into()),
+    };
+    one_of("engine", &engine, ENGINES)?;
     let asked_os = o.os.clone().or_else(|| meta.os.clone());
     if let Some(os) = &asked_os {
         one_of("os", os, OSES)?;
     }
     let asked_canvas = o.canvas.clone();
     if let Some(c) = asked_canvas.as_ref().or(meta.canvas.as_ref()) {
-        one_of("canvas", c, CANVAS_MODES)?;
+        one_of("canvas", c, canvas_modes(&engine))?;
     }
     if let Some(p) = &previous {
         if let Some(os) = &asked_os {
@@ -781,11 +838,6 @@ pub async fn start_env(o: StartOpts) -> anyhow::Result<Started> {
                 p.os
             );
         }
-        anyhow::ensure!(
-            p.engine == engine,
-            "{name} was created with {}; its profile is that engine's",
-            p.engine
-        );
     }
     let listen = o
         .listen
@@ -803,6 +855,11 @@ pub async fn start_env(o: StartOpts) -> anyhow::Result<Started> {
         .browser_image
         .clone()
         .unwrap_or_else(|| browser_image(&engine));
+    // A name with a registry is left to `docker run` to pull.
+    anyhow::ensure!(
+        browser_image.contains('/') || image_present(&browser_image).await,
+        "the {engine} image {browser_image} is not on this machine yet; the console's setup panel (or `fury-agent web setup`) downloads it"
+    );
 
     // Before anything is started: an exit that does not answer is an
     // environment that does not open, not one that opens on a guessed clock.
@@ -870,7 +927,7 @@ pub async fn start_env(o: StartOpts) -> anyhow::Result<Started> {
             locale: locale_for(exit.country.as_deref()),
             canvas: asked_canvas
                 .or_else(|| meta.canvas.clone())
-                .unwrap_or_else(default_canvas),
+                .unwrap_or_else(|| canvas_modes(&engine)[0].to_string()),
             created_at: meta.created_at.clone().unwrap_or_else(now_rfc3339),
             exit_ip: exit.ip.clone(),
             country: exit.country.clone(),
@@ -882,6 +939,7 @@ pub async fn start_env(o: StartOpts) -> anyhow::Result<Started> {
     let env_path = dir.join("env.json");
     std::fs::write(&env_path, serde_json::to_vec_pretty(&env)?)?;
     meta.os = Some(env.os.clone());
+    meta.engine = Some(env.engine.clone());
     meta.canvas = Some(env.canvas.clone());
     meta.listen = Some(listen.clone());
     meta.port = Some(port);
@@ -951,9 +1009,11 @@ pub async fn start_env(o: StartOpts) -> anyhow::Result<Started> {
     let puid_env = format!("PUID={puid}");
     let pgid_env = format!("PGID={pgid}");
     let title = format!("TITLE={name}");
-    let started = docker(&[
-        "run",
-        "-d",
+    let mut run: Vec<&str> = vec!["run", "-d"];
+    if let Some(p) = image_platform(&env.engine) {
+        run.extend(["--platform", p]);
+    }
+    run.extend([
         "--name",
         &browser,
         "--label",
@@ -982,8 +1042,8 @@ pub async fn start_env(o: StartOpts) -> anyhow::Result<Started> {
         "--mount",
         &env_mount,
         &browser_image,
-    ])
-    .await;
+    ]);
+    let started = docker(&run).await;
     if let Err(e) = started {
         let _ = remove(&relay).await;
         return Err(e);
@@ -1052,9 +1112,21 @@ pub fn view_cookie(name: &str) -> String {
     format!("fury_v_{}", name.replace('-', "_"))
 }
 
+/// The engine an environment was created with, or is to be.
+pub fn engine_of(name: &str) -> anyhow::Result<String> {
+    let dir = env_dir(name)?;
+    Ok(match read_env(&dir)? {
+        Some(e) => e.engine,
+        None => read_meta(&dir)?
+            .engine
+            .unwrap_or_else(|| DEFAULT_ENGINE.into()),
+    })
+}
+
 /// launch.py in the browser container, as the desktop's user on its display.
 async fn launch_py(name: &str, args: &[&str], secs: u64) -> anyhow::Result<String> {
     let container = browser_container(name);
+    let engine = engine_of(name)?;
     let mut all = vec![
         "exec",
         "-u",
@@ -1064,7 +1136,7 @@ async fn launch_py(name: &str, args: &[&str], secs: u64) -> anyhow::Result<Strin
         "-e",
         "DISPLAY=:1",
         &container,
-        "/opt/camoufox/bin/python",
+        launcher(&engine),
         "/opt/fury/launch.py",
     ];
     all.extend_from_slice(args);
@@ -1113,6 +1185,7 @@ pub async fn stop_env(name: &str) -> anyhow::Result<()> {
 pub struct CreateOpts {
     pub name: String,
     pub proxy: String,
+    pub engine: Option<String>,
     pub os: Option<String>,
     pub canvas: Option<String>,
     pub ip_lock: bool,
@@ -1128,11 +1201,13 @@ pub struct CreateOpts {
 /// imports picking the same name cannot both have it.
 pub fn create_env(o: CreateOpts) -> anyhow::Result<Meta> {
     ensure_name(&o.name)?;
+    let engine = o.engine.as_deref().unwrap_or(DEFAULT_ENGINE);
+    one_of("engine", engine, ENGINES)?;
     if let Some(os) = &o.os {
         one_of("os", os, OSES)?;
     }
     if let Some(c) = &o.canvas {
-        one_of("canvas", c, CANVAS_MODES)?;
+        one_of("canvas", c, canvas_modes(engine))?;
     }
     let proxy = normalise_proxy(&o.proxy)?;
     let dir = env_dir(&o.name)?;
@@ -1147,6 +1222,7 @@ pub fn create_env(o: CreateOpts) -> anyhow::Result<Meta> {
     let meta = Meta {
         ip_lock: o.ip_lock,
         os: o.os,
+        engine: o.engine,
         canvas: o.canvas,
         start_urls: o.start_urls,
         notes: o.notes,
@@ -1284,9 +1360,7 @@ pub fn summary(name: &str, states: Option<&HashMap<String, Container>>) -> anyho
         name: name.to_string(),
         status: states.map_or("unknown", |s| status_of(s, name)).to_string(),
         started_before: env.is_some(),
-        engine: env
-            .as_ref()
-            .map_or_else(|| "camoufox".into(), |e| e.engine.clone()),
+        engine: env.as_ref().map(|e| e.engine.clone()).or(meta.engine.clone()).unwrap_or_else(|| DEFAULT_ENGINE.into()),
         os: env.as_ref().map(|e| e.os.clone()).or(meta.os.clone()),
         canvas: env
             .as_ref()
@@ -1416,7 +1490,7 @@ pub async fn self_test(name: &str, url: &str) -> anyhow::Result<serde_json::Valu
         "-u",
         "abc",
         &container,
-        "/opt/camoufox/bin/python",
+        launcher(&env.engine),
         "/opt/fury/launch.py",
         "--check",
         url,
@@ -1621,6 +1695,24 @@ mod tests {
         let env: EnvFile = serde_json::from_str(old).unwrap();
         assert_eq!(env.canvas, "firefox");
         assert!(env.start_urls.is_empty());
+    }
+
+    #[test]
+    fn each_engine_has_its_own_canvas_modes_launcher_and_platform() {
+        assert_eq!(canvas_modes("camoufox"), ["firefox", "random"]);
+        assert_eq!(canvas_modes("chromium"), ["seed"]);
+        assert_eq!(launcher("camoufox"), "/opt/camoufox/bin/python");
+        assert_eq!(launcher("chromium"), "/opt/fury-py/bin/python");
+        assert_eq!(image_platform("camoufox"), None);
+        assert_eq!(image_platform("chromium"), Some("linux/amd64"));
+        if std::env::var_os("FURY_WEB_BROWSER_IMAGE").is_none() {
+            assert_eq!(platform_of_image("fury-web-chromium:latest"), Some("linux/amd64"));
+            assert_eq!(platform_of_image("fury-web-camoufox:latest"), None);
+            assert_eq!(platform_of_image("fury-web-relay:latest"), None);
+        }
+        // A meta.json from before engines were chosen at creation.
+        let old: Meta = serde_json::from_str(r#"{"os":"windows"}"#).unwrap();
+        assert!(old.engine.is_none());
     }
 
     #[test]

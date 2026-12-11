@@ -831,7 +831,7 @@ fn save_template(st: &State, p: &Value) -> anyhow::Result<Value> {
         .map(str::to_string)
         .unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
     v["id"] = json!(id);
-    for key in ["os", "canvas"] {
+    for key in ["engine", "os", "canvas"] {
         if v.get(key).and_then(Value::as_str) == Some("") {
             v[key] = Value::Null;
         }
@@ -962,6 +962,7 @@ async fn create(st: &State, p: &Value) -> anyhow::Result<Value> {
     let opts = |name: String| web::CreateOpts {
         name,
         proxy: proxy.clone(),
+        engine: str_of(p, "engine").map(str::to_string),
         os: str_of(p, "os").map(str::to_string),
         canvas: str_of(p, "canvas").map(str::to_string),
         ip_lock,

@@ -232,6 +232,8 @@ pub struct ImageState {
     pub version: String,
     /// Present and published for another agent version.
     pub outdated: bool,
+    /// Pulled for this platform rather than Docker's own (web::image_platform).
+    pub platform: Option<&'static str>,
 }
 
 pub async fn images() -> Vec<ImageState> {
@@ -244,6 +246,7 @@ pub async fn images() -> Vec<ImageState> {
         out.push(ImageState {
             source: source_of(&image, &reg, &want),
             outdated: present && !version.is_empty() && version != want,
+            platform: web::platform_of_image(&image),
             image,
             present,
             version,
@@ -307,7 +310,7 @@ pub async fn pull_missing(state: PullState, all: bool) {
                 lock(&state).done.push(img.image.clone());
                 continue;
             }
-            pull_one(&state, &img.source).await?;
+            pull_one(&state, &img.source, img.platform).await?;
             if img.source != img.image {
                 web::docker(&["tag", &img.source, &img.image]).await?;
             }
@@ -325,7 +328,11 @@ pub async fn pull_missing(state: PullState, all: bool) {
     }
 }
 
-async fn pull_one(state: &PullState, source: &str) -> anyhow::Result<()> {
+async fn pull_one(
+    state: &PullState,
+    source: &str,
+    platform: Option<&str>,
+) -> anyhow::Result<()> {
     {
         let mut p = lock(state);
         p.image = Some(source.to_string());
@@ -333,7 +340,9 @@ async fn pull_one(state: &PullState, source: &str) -> anyhow::Result<()> {
         p.layers_done = 0;
     }
     let mut child = tokio::process::Command::new(web::docker_bin())
-        .args(["pull", source])
+        .arg("pull")
+        .args(platform.map(|p| ["--platform", p]).into_iter().flatten())
+        .arg(source)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())

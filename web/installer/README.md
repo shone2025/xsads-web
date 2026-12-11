@@ -27,11 +27,13 @@
 
 ## 镜像从哪里来
 
-控制台从 `ghcr.io/<仓库所有者>/fury-web-relay:<版本>` 和 `ghcr.io/<仓库所有者>/fury-web-camoufox:<版本>` 拉取（amd64 和 arm64 都有），拉下来后打上本地名 `fury-web-relay:latest`、`fury-web-camoufox:latest`，其余代码和自己构建镜像时完全一样。
+控制台从 `ghcr.io/<仓库所有者>/fury-web-relay:<版本>`、`ghcr.io/<仓库所有者>/fury-web-camoufox:<版本>`（amd64 和 arm64 都有）和 `ghcr.io/<仓库所有者>/fury-web-chromium:<版本>`（Chrome 内核，只有 amd64）拉取，拉下来后打上本地名 `fury-web-relay:latest`、`fury-web-camoufox:latest`、`fury-web-chromium:latest`，其余代码和自己构建镜像时完全一样。
 
-- 版本就是控制台自己的版本。升级安装包后，面板会把旧版本的镜像标成“新版本”并自动下载。已有环境的数据不受影响，正在运行的环境继续用旧镜像，重启后换成新的。如果某个版本更换了 Camoufox 版本，已有环境会拒绝在新浏览器上启动（指纹按浏览器版本生成），发布说明里会写明。
+第一次打开控制台时三个镜像都会下载，Chrome 内核镜像解压后约 2.5 GB。Apple 芯片的 Mac 也下载 amd64 版本，由 Docker Desktop 转译运行；设置里的“Use Rosetta for x86_64/amd64 emulation on Apple Silicon”要保持开启，关掉后会退回到更慢的 QEMU。
+
+- 版本就是控制台自己的版本。升级安装包后，面板会把旧版本的镜像标成“新版本”并自动下载。已有环境的数据不受影响，正在运行的环境继续用旧镜像，重启后换成新的。如果某个版本更换了 Camoufox 版本，已有的 Firefox 内核环境会拒绝在新浏览器上启动（指纹按浏览器版本生成），发布说明里会写明。
 - 自己在本机构建的镜像（没有版本标签）视为可用，不会被覆盖。
-- **GHCR 新包默认是私有的**：第一次发布后，在 GitHub 的 Packages 设置里把 `fury-web-relay`、`fury-web-camoufox` 改成 Public，否则员工的 Docker 需要先 `docker login ghcr.io`。
+- **GHCR 新包默认是私有的**：第一次发布后，在 GitHub 的 Packages 设置里把 `fury-web-relay`、`fury-web-camoufox`、`fury-web-chromium` 改成 Public，否则员工的 Docker 需要先 `docker login ghcr.io`。
 - 用自己的镜像仓库：设置环境变量 `FURY_WEB_REGISTRY=registry.example.com/team`，版本标签可用 `FURY_WEB_IMAGE_TAG` 覆盖。
 
 ## 命令行

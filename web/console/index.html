@@ -214,6 +214,7 @@ a.link { color:var(--blue); text-decoration:none; margin-right:6px; }
   <div class="grid2">
     <label>名称（可选，留空按前缀编号）<input type="text" id="q-name" placeholder="例如 shop-us-01"></label>
     <label>名称前缀<input type="text" id="q-prefix" value="env"></label>
+<label>内核<select id="q-engine" data-canvas="q-canvas"><option value="camoufox">Firefox 内核（Camoufox，默认）</option><option value="chromium">Chrome 内核（fingerprint-chromium）</option></select></label>
     <label>系统<select id="q-os"><option value="windows">Windows</option><option value="macos">macOS</option><option value="linux">Linux</option></select></label>
     <label>Canvas<select id="q-canvas"><option value="firefox">Firefox 自带噪声（默认）</option><option value="random">随机数据</option></select></label>
     <label>分组<input type="text" id="q-group" list="groups-dl" placeholder="例如 美国店铺"></label>
@@ -270,6 +271,7 @@ a.link { color:var(--blue); text-decoration:none; margin-right:6px; }
   <div class="grid2">
     <label>模板名称<input type="text" id="t-name" placeholder="例如 美国 Windows 店铺"></label>
     <label>名称前缀<input type="text" id="t-prefix" value="env"></label>
+<label>内核<select id="t-engine" data-canvas="t-canvas"><option value="camoufox">Firefox 内核（Camoufox，默认）</option><option value="chromium">Chrome 内核（fingerprint-chromium）</option></select></label>
     <label>系统<select id="t-os"><option value="windows">Windows</option><option value="macos">macOS</option><option value="linux">Linux</option></select></label>
     <label>Canvas<select id="t-canvas"><option value="firefox">Firefox 自带噪声（默认）</option><option value="random">随机数据</option></select></label>
     <label>分组<input type="text" id="t-group" list="groups-dl"></label>
@@ -303,6 +305,7 @@ a.link { color:var(--blue); text-decoration:none; margin-right:6px; }
   <textarea id="imp-text" rows="8" placeholder="1.2.3.4:8000:user:pass&#10;socks5://user:pass@5.6.7.8:1080----name@example.com----password----JBSWY3DPEHPK3PXP"></textarea>
   <div class="grid2">
     <label>名称前缀<input type="text" id="imp-prefix" value="env"></label>
+<label>内核<select id="imp-engine" data-canvas="imp-canvas"><option value="camoufox">Firefox 内核（Camoufox，默认）</option><option value="chromium">Chrome 内核（fingerprint-chromium）</option></select></label>
     <label>系统<select id="imp-os"><option value="windows">Windows</option><option value="macos">macOS</option><option value="linux">Linux</option></select></label>
     <label>Canvas<select id="imp-canvas"><option value="firefox">Firefox 自带噪声（默认）</option><option value="random">随机数据</option></select></label>
     <label>分组<input type="text" id="imp-group" list="groups-dl"></label>
@@ -389,6 +392,22 @@ const state = {
 };
 
 const OS = { windows: 'Windows', macos: 'macOS', linux: 'Linux' };
+const ENGINE = { camoufox: 'Firefox 内核', chromium: 'Chrome 内核' };
+const CANVAS = { firefox: 'Firefox 自带噪声', random: '随机数据', seed: '按环境种子固定噪声' };
+// Each engine has its own canvas modes (agent/src/web.rs, canvas_modes); the first is the default.
+const CANVAS_MODES = { camoufox: ['firefox', 'random'], chromium: ['seed'] };
+function syncCanvas(engineSel, want) {
+  const sel = $('#' + engineSel.dataset.canvas);
+  const modes = CANVAS_MODES[engineSel.value] || CANVAS_MODES.camoufox;
+  const keep = want || sel.value;
+  sel.innerHTML = modes.map((m, i) => `<option value="${m}">${CANVAS[m]}${i === 0 && modes.length > 1 ? '（默认）' : ''}</option>`).join('');
+  sel.value = modes.includes(keep) ? keep : modes[0];
+}
+function setEngine(prefix, engine, canvas) {
+  const e = $('#' + prefix + '-engine');
+  e.value = engine || 'camoufox';
+  syncCanvas(e, canvas);
+}
 const STATUS = { running: '运行中', stopped: '已停止', broken: '异常', unknown: '未知', error: '读取失败' };
 const STEP = { parse: '解析', reach: '连通', tunnel: '隧道', exit: '出口' };
 const CODES = {
@@ -759,7 +778,7 @@ function envRow(e) {
   const tags = (e.group ? `<span class="gtag">${esc(e.group)}</span>` : '') + (e.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('');
   return `<tr data-name="${esc(e.name)}" class="${state.selected.has(e.name) ? 'sel' : ''}">
     <td><input type="checkbox" data-act="select" ${state.selected.has(e.name) ? 'checked' : ''}></td>
-    <td><a href="#" class="name" data-act="details">${esc(e.name)}</a>${tags}<div class="sub">${esc(OS[e.os] || e.os || '?')} · ${esc(e.locale || '语言待定')}${e.accounts ? ' · 账号 ' + e.accounts : ''}</div></td>
+    <td><a href="#" class="name" data-act="details">${esc(e.name)}</a>${tags}<div class="sub">${esc(ENGINE[e.engine] || e.engine || '')} · ${esc(OS[e.os] || e.os || '?')} · ${esc(e.locale || '语言待定')}${e.accounts ? ' · 账号 ' + e.accounts : ''}</div></td>
     <td>${statusBadge(e)}</td>
     <td>${exit}</td>
     <td><span class="mono">${esc(e.proxy)}</span>${lock}</td>
@@ -1116,9 +1135,10 @@ function renderDrawer() {
     ${older}
     <div class="kv" style="margin-top:10px">
       <div>分组</div><div>${esc(e.group || '未分组')}</div>
+      <div>内核</div><div>${esc(ENGINE[e.engine] || e.engine || '?')}（创建后固定）</div>
       <div>系统</div><div>${esc(OS[e.os] || e.os || '?')}（创建后固定）</div>
       <div>语言</div><div>${esc(e.locale || '首次启动时按出口国家确定')}</div>
-      <div>Canvas</div><div>${esc(e.canvas === 'random' ? '随机数据' : 'Firefox 自带噪声')}</div>
+      <div>Canvas</div><div>${esc(CANVAS[e.canvas] || e.canvas || '—')}</div>
       <div>出口</div><div><span class="mono">${esc(e.exit_ip || '—')}</span> ${esc(e.country || '')} ${esc(e.timezone || '')}</div>
       <div>桌面地址</div><div class="mono">${esc(e.url || '首次启动时分配')}${e.listen === '0.0.0.0' ? ' <span class="warn">（局域网可访问）</span>' : ''}</div>
       <div>创建时间</div><div>${esc((e.created_at || '').slice(0, 19).replace('T', ' '))}${e.created_at ? ' UTC' : ''}</div>
@@ -1200,7 +1220,7 @@ function accountForm(a) {
 // ---------- batch import ----------
 function importOptions() {
   return {
-    prefix: $('#imp-prefix').value.trim() || 'env', os: $('#imp-os').value, canvas: $('#imp-canvas').value, group: $('#imp-group').value.trim(),
+    prefix: $('#imp-prefix').value.trim() || 'env', engine: $('#imp-engine').value, os: $('#imp-os').value, canvas: $('#imp-canvas').value, group: $('#imp-group').value.trim(),
     site: $('#imp-site').value.trim(), label: $('#imp-label').value.trim(), tags: splitList($('#imp-tags').value), start_urls: lines($('#imp-urls').value),
     check: $('#imp-check').checked, fix_scheme: $('#imp-fix').checked, ip_lock: $('#imp-lock').checked,
     skipdup: $('#imp-skipdup').checked, start: $('#imp-start').checked,
@@ -1255,7 +1275,7 @@ async function runImport() {
     r.state = 'checking'; renderImport();
     const account = r.username || r.password ? { label: o.label, site: o.site, username: r.username, password: r.password, totp: r.totp } : null;
     try {
-      const res = await api('/api/envs/create', { proxy: r.proxy, prefix: o.prefix, os: o.os, canvas: o.canvas, group: o.group, ip_lock: o.ip_lock, check: o.check, fix_scheme: o.fix_scheme, start_urls: o.start_urls, tags: o.tags, account });
+      const res = await api('/api/envs/create', { proxy: r.proxy, prefix: o.prefix, engine: o.engine, os: o.os, canvas: o.canvas, group: o.group, ip_lock: o.ip_lock, check: o.check, fix_scheme: o.fix_scheme, start_urls: o.start_urls, tags: o.tags, account });
       r.state = 'created'; r.name = res.name; r.result = checkSummary(res);
     } catch (e) { r.state = 'failed'; r.result = errText(e); }
     renderImport();
@@ -1289,7 +1309,7 @@ function renderTemplates() {
     <h3>${esc(t.name)}</h3>
     <div class="kv">
       <div>名称</div><div class="mono">${esc(t.prefix)}-001, ${esc(t.prefix)}-002…</div>
-      <div>系统</div><div>${esc(OS[t.os] || 'Windows')} · Canvas ${esc(t.canvas === 'random' ? '随机数据' : 'Firefox 噪声')}</div>
+      <div>系统</div><div>${esc(ENGINE[t.engine] || ENGINE.camoufox)} · ${esc(OS[t.os] || 'Windows')} · Canvas ${esc(CANVAS[t.canvas || (CANVAS_MODES[t.engine] || CANVAS_MODES.camoufox)[0]])}</div>
       <div>分组</div><div>${esc(t.group || '—')}</div>
       <div>标签</div><div>${esc((t.tags || []).join(', ') || '—')}</div>
       <div>启动网址</div><div class="mono">${esc((t.start_urls || []).join(' ') || '—')}</div>
@@ -1310,7 +1330,7 @@ function tplForm(t) {
   $('#t-name').value = t.name || '';
   $('#t-prefix').value = t.prefix || 'env';
   $('#t-os').value = t.os || 'windows';
-  $('#t-canvas').value = t.canvas || 'firefox';
+  setEngine('t', t.engine, t.canvas);
   $('#t-group').value = t.group || '';
   $('#t-tags').value = (t.tags || []).join(', ');
   $('#t-urls').value = (t.start_urls || []).join('\n');
@@ -1324,7 +1344,7 @@ async function saveTemplate() {
   const prefix = $('#t-prefix').value.trim();
   if (!PREFIX_RE.test(prefix)) { toast('名称前缀只能用小写字母、数字和 -，不能以 - 开头', 'err'); return; }
   const template = {
-    id: $('#t-id').value || undefined, name: $('#t-name').value.trim(), prefix, os: $('#t-os').value, canvas: $('#t-canvas').value,
+    id: $('#t-id').value || undefined, name: $('#t-name').value.trim(), prefix, engine: $('#t-engine').value, os: $('#t-os').value, canvas: $('#t-canvas').value,
     group: $('#t-group').value.trim(), tags: splitList($('#t-tags').value), start_urls: lines($('#t-urls').value), notes: $('#t-notes').value, ip_lock: $('#t-lock').checked,
   };
   if (!template.name) { toast('给模板起个名字', 'warn', 2500); return; }
@@ -1334,7 +1354,7 @@ async function saveTemplate() {
 
 const tplById = (id) => state.templates.find((t) => t.id === id);
 function tplBody(t) {
-  return t ? { prefix: t.prefix, os: t.os || 'windows', canvas: t.canvas || 'firefox', group: t.group, tags: t.tags, start_urls: t.start_urls, notes: t.notes, ip_lock: t.ip_lock } : {};
+  return t ? { prefix: t.prefix, engine: t.engine || 'camoufox', os: t.os || 'windows', canvas: t.canvas || undefined, group: t.group, tags: t.tags, start_urls: t.start_urls, notes: t.notes, ip_lock: t.ip_lock } : {};
 }
 
 // ---------- quick create ----------
@@ -1367,7 +1387,7 @@ function syncQuickSrc() {
 function applyQuickTpl() {
   const t = tplById($('#q-tpl').value);
   if (!t) return;
-  $('#q-prefix').value = t.prefix || 'env'; $('#q-os').value = t.os || 'windows'; $('#q-canvas').value = t.canvas || 'firefox';
+  $('#q-prefix').value = t.prefix || 'env'; $('#q-os').value = t.os || 'windows'; setEngine('q', t.engine, t.canvas);
   $('#q-group').value = t.group || ''; $('#q-tags').value = (t.tags || []).join(', '); $('#q-urls').value = (t.start_urls || []).join('\n');
   $('#q-lock').checked = t.ip_lock !== false;
 }
@@ -1376,7 +1396,7 @@ async function runQuick() {
   const status = (s) => { $('#q-status').textContent = s; };
   const fromPool = $('#q-src').value === 'pool';
   const body = {
-    prefix: $('#q-prefix').value.trim() || 'env', os: $('#q-os').value, canvas: $('#q-canvas').value, group: $('#q-group').value.trim(),
+    prefix: $('#q-prefix').value.trim() || 'env', engine: $('#q-engine').value, os: $('#q-os').value, canvas: $('#q-canvas').value, group: $('#q-group').value.trim(),
     tags: splitList($('#q-tags').value), start_urls: lines($('#q-urls').value), ip_lock: $('#q-lock').checked, check: true, fix_scheme: true,
     notes: (tplById($('#q-tpl').value) || {}).notes || '',
   };
@@ -2078,6 +2098,7 @@ $('#grouped').addEventListener('change', () => { localStorage.setItem('fury-cons
 $('#imp-text').addEventListener('input', () => { state.importRows = []; renderImport(); });
 $('#q-src').addEventListener('change', syncQuickSrc);
 $('#q-tpl').addEventListener('change', applyQuickTpl);
+for (const p of ['q', 't', 'imp']) $('#' + p + '-engine').addEventListener('change', (ev) => syncCanvas(ev.target));
 $('#g-onlyok').addEventListener('change', renderGenAvail);
 $('#pool-search').addEventListener('input', renderPool);
 $('#pool-filter').addEventListener('change', renderPool);

@@ -47,6 +47,8 @@ pub struct Template {
     #[serde(default = "default_prefix")]
     pub prefix: String,
     #[serde(default)]
+    pub engine: Option<String>,
+    #[serde(default)]
     pub os: Option<String>,
     #[serde(default)]
     pub canvas: Option<String>,
@@ -226,11 +228,18 @@ pub fn validate(t: &Template) -> anyhow::Result<()> {
             web::OSES.join(", ")
         );
     }
+    let engine = t.engine.as_deref().unwrap_or(web::DEFAULT_ENGINE);
+    anyhow::ensure!(
+        web::ENGINES.contains(&engine),
+        "engine: one of {}",
+        web::ENGINES.join(", ")
+    );
     if let Some(c) = &t.canvas {
+        let modes = web::canvas_modes(engine);
         anyhow::ensure!(
-            web::CANVAS_MODES.contains(&c.as_str()),
+            modes.contains(&c.as_str()),
             "canvas: one of {}",
-            web::CANVAS_MODES.join(", ")
+            modes.join(", ")
         );
     }
     Ok(())
@@ -277,6 +286,7 @@ mod tests {
             id: "x".into(),
             name: "t".into(),
             prefix: prefix.into(),
+            engine: None,
             os: os.map(str::to_string),
             canvas: None,
             ip_lock: true,
@@ -289,6 +299,14 @@ mod tests {
         assert!(validate(&t("Shop", None)).is_err());
         assert!(validate(&t("-x", None)).is_err());
         assert!(validate(&t("shop", Some("android"))).is_err());
+        let chrome = |canvas: &str| Template {
+            engine: Some("chromium".into()),
+            canvas: Some(canvas.into()),
+            ..t("shop", Some("windows"))
+        };
+        assert!(validate(&chrome("seed")).is_ok());
+        assert!(validate(&chrome("random")).is_err());
+        assert!(validate(&Template { engine: Some("webkit".into()), ..t("shop", None) }).is_err());
         let old: Template = serde_json::from_str(r#"{"id":"1","name":"n"}"#).unwrap();
         assert_eq!(old.prefix, "env");
         assert!(old.ip_lock);

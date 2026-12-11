@@ -1,8 +1,13 @@
-# 网页模式环境（Docker + Camoufox）
+# 网页模式环境（Docker + Camoufox / fingerprint-chromium）
 
 每个环境是一个跑在 Docker 里的 Linux 浏览器，以网页形式打开（KasmVNC），所以任何设备上的浏览器都能操作它。环境有自己的代理出口、自己的固定指纹和自己的数据目录。
 
-当前引擎：Camoufox（Firefox 158，MPL）。Chromium 内核要等 Fury 的 Linux 内核构建恢复后再接入（见文末“后续计划”）。
+两种内核，创建环境时选择，**创建后不可改**：
+
+| 内核 | 浏览器 | 适合 |
+| --- | --- | --- |
+| Firefox 内核（`camoufox`，默认） | Camoufox（Firefox 158，MPL） | 默认选择，amd64 和 arm64 镜像都有 |
+| Chrome 内核（`chromium`） | [fingerprint-chromium](https://github.com/adryfish/fingerprint-chromium) 150（BSD-3） | 需要网站看到 Chrome，或需要每个环境固定的 Canvas/WebGL/音频噪声。只有 amd64 镜像，见下文“Chrome 内核” |
 
 ## 结构
 
@@ -16,7 +21,7 @@
 │  fury-agent relay  127.0.0.1:8080  ──► 你的 SOCKS5/HTTP 代理 ──► 网站
 │                                                        │
 │  ┌─ fury-web-<名字>-browser（--network container:relay）┐
-│  │  KasmVNC 桌面 :3000   Camoufox（代理指向 127.0.0.1:8080）│
+│  │  KasmVNC 桌面 :3000   浏览器（代理指向 127.0.0.1:8080）│
 │  │  no-new-privileges，桌面用户无法 sudo                 │
 │  └──────────────────────────────────────────────────────┘
 └────────────────────────────────────────────────────────┘
@@ -36,10 +41,11 @@
 ```sh
 docker build -f web/relay/Dockerfile    -t fury-web-relay .
 docker build -f web/camoufox/Dockerfile -t fury-web-camoufox .
+docker build --platform linux/amd64 -f web/chromium/Dockerfile -t fury-web-chromium .   # 只在要用 Chrome 内核时需要
 cargo build --release -p fury-agent
 ```
 
-Mac / Windows 员工机器用 Docker Desktop 即可。第一个镜像要在容器里编译 Rust，4 核机器大约 5 分钟；第二个镜像要下载 1.3 GB 的 Camoufox。
+Mac / Windows 员工机器用 Docker Desktop 即可。第一个镜像要在容器里编译 Rust，4 核机器大约 5 分钟；第二个镜像要下载 1.3 GB 的 Camoufox；第三个镜像下载约 140 MB 的 fingerprint-chromium，再装 Camoufox 的字体包（只取字体，不含 Camoufox 浏览器），解压后约 2.5 GB。
 
 ## 使用
 
@@ -58,8 +64,9 @@ fury-agent web stop --name shop-01      # 先让浏览器正常退出（保存�
 | --- | --- |
 | `--name` | 1-40 个字符，只能是 a-z、0-9、`-` |
 | `--proxy` | `socks5://`、`http://` 等，带账号密码写在 URL 里。首次必填，之后沿用 |
+| `--engine camoufox\|chromium` | 内核，默认 `camoufox`，**创建后不可改**（指纹按内核生成） |
 | `--os windows\|macos\|linux` | 环境声称的系统，**创建后不可改**（字体、显卡、语音都属于这个系统） |
-| `--canvas firefox\|random` | Canvas 读取方式，见下文，默认 `firefox`，可随时改 |
+| `--canvas firefox\|random\|seed` | Canvas 读取方式，见下文。Firefox 内核默认 `firefox`，可随时改；Chrome 内核只有 `seed` |
 | `--listen` / `--port` | 网页端监听地址和端口，默认 `127.0.0.1:3000` |
 | `--relay-image` / `--browser-image` | 换镜像；也可用环境变量 `FURY_WEB_RELAY_IMAGE`、`FURY_WEB_BROWSER_IMAGE` |
 
@@ -106,7 +113,7 @@ fury-agent web console            # 默认 127.0.0.1:35100
 - **环境列表**：状态、端口、出口 IP/国家、上次检测结果、分组、标签；按名称、IP、国家、标签、备注搜索，按状态、分组筛选；勾选“按分组显示”后每个分组单独成表，可以整组选中、启动、停止、检查、放到监控墙。
 - **批量操作**：勾选环境后出现操作条：启动、停止、重启、检查、打开网址（在每个环境的浏览器里各开一个新标签页）、放到监控墙、设置分组、加/删标签、改启动网址/备注/IP 锁、从代理池换代理、导出 CSV（不含任何密码）、删除。启动和重启 2 个并发，检查和停止 4 个并发。
 - **新建环境**：“+ 新建环境”一次建一个：粘贴代理或从代理池选，可套用模板，可附带一个账号记录；默认检查代理后创建、立即启动并打开画面。
-- **模板**：保存一组新环境共用的设置（名称前缀、系统、Canvas、分组、标签、启动网址、备注、IP 锁）。“按模板批量生成”从代理池里取未分配的代理，每个代理一个环境，先检查，不通的自动换下一个。
+- **模板**：保存一组新环境共用的设置（名称前缀、内核、系统、Canvas、分组、标签、启动网址、备注、IP 锁）。“按模板批量生成”从代理池里取未分配的代理，每个代理一个环境，先检查，不通的自动换下一个。
 - **代理池**：导入代理列表（格式同批量导入），批量检测（显示出口 IP、国家、机房提示），备注和标签，显示哪个环境在用它。“已分配”按环境自己保存的代理判断，所以一个代理只会分给一个环境。从池里删除不影响已经在用它的环境。
 - **监控墙**：把一组环境的画面排成网格（范围：全部运行中、当前筛选、已勾选、某个分组）。“截图”模式每隔几秒抓一张画面，省资源；“实时”模式每格都是可以直接操作的远程桌面，最多同时 12 个。点任何一格打开全屏画面，可用 ← → 切换到上一个/下一个环境。
 - **画面**：在控制台里直接显示环境桌面，不用再输入桌面密码（见下面的“画面票据”）。“↗”在新标签页打开。画面顶部有“刷新网页”（相当于在浏览器里按 F5）、“重连画面”（画面卡住或一直“连接中”时重新连接桌面，不影响浏览器）和“重启浏览器”（网页卡死、刷新也没用时，关闭并重新打开浏览器，标签页自动恢复，约 3 秒）；详情里也有“刷新网页”和“重启浏览器”，监控墙每格有“刷新”。
@@ -182,11 +189,33 @@ Camoufox 上游已经移除了按种子固定的 Canvas/音频噪声（`canvas:s
 
 ### 已知局限（如实说明）
 
-- **Canvas 噪声跨重启会变**：Firefox 的会话密钥只在内存里，没有设置项能固定。真实 Firefox 用户也是这样，但做不到 AdsPower 那种“每个环境永久固定的 Canvas 哈希”。要做到需要修改浏览器源码，或换用 Chromium 内核。
+- **Canvas 噪声跨重启会变**：Firefox 的会话密钥只在内存里，没有设置项能固定。真实 Firefox 用户也是这样，但做不到 AdsPower 那种“每个环境永久固定的 Canvas 哈希”。需要这一点时用 Chrome 内核（`seed` 模式）。
 - **音频不加噪声**：按原版 Firefox 渲染，同一镜像上所有环境的音频指纹相同，且是 Linux 下的值。
 - **WebGL `readPixels` 不加噪声**：真实 Firefox 也不加；同一镜像上所有环境的原始 WebGL 渲染结果相同。
 - **TCP/IP 指纹属于代理服务器**：例如 browserleaks 会把 Linux 代理识别成 “Android”，与声称的 Windows 不符。所有基于代理的指纹浏览器（包括 AdsPower）都有这个问题，只能靠选择代理解决。
 - Camoufox 内置的自动化接口（juggler）存在于浏览器里，这是 Camoufox 本身的特性。
+
+### Chrome 内核
+
+镜像 `fury-web-chromium` 里是 fingerprint-chromium（在 Ungoogled Chromium 上改的开源指纹浏览器），指纹由启动参数决定。`launch.py` 第一次启动时生成并写入 `identity.json`，之后每次用同样的参数：
+
+- **种子**（`--fingerprint=<种子>`）：Canvas、WebGL 图像、音频、ClientRects 的噪声，以及 WebGL 显卡型号、UA 小版本号都由它决定。**每个环境不同、重启后不变。** 实测同一环境重启前后 Canvas/WebGL/音频哈希相同，两个环境之间不同。
+- **系统**：`--fingerprint-platform` 设定 UA、`navigator.platform`、UA-CH（Windows 声称 Windows 11，macOS 声称 26.x）；品牌固定为 Chrome。
+- **核心数、屏幕**：按系统从常见值里抽取；屏幕和 Firefox 内核一样限制在 1920x1200 以内，像素比 1。
+- **字体**：沿用 Camoufox 的字体包和按系统抽取字体的规则，只把抽中的字体链接进环境自己的字体目录，网页看不到其他字体。浏览器自带的字体伪装被关闭（`--disable-spoofing=font`），避免与真实字体列表冲突。
+- **语言、时区**：和 Firefox 内核一样，语言创建时按出口国家确定，时区每次启动跟随出口。
+- **网络**：代理、断网保护和 Firefox 内核相同；另外把浏览器自己的 DNS 解析关掉（全部交给代理），WebRTC 只允许走代理（实测没有任何候选地址泄露）。
+
+浏览器行为与 Firefox 内核一致：恢复标签页、记住表单和密码；停止时先正常退出（25 秒没退出才强制结束）；控制台的“打开网址”“刷新网页”“重启浏览器”都可用。每个浏览器最多 4 个网页进程。
+
+限制（如实说明）：
+
+- **只有 amd64 镜像**：fingerprint-chromium 没有 Linux arm64 版本。Apple 芯片的 Mac 上 Docker Desktop 用 Rosetta 转译运行，比 Firefox 内核慢、更耗电，开多个环境前先实测。Intel Mac 和 Windows 不受影响。
+- 容器里没有显卡，WebGL 用 CPU 软件渲染（SwiftShader），日志里会有 GPU 进程的报错，不影响使用。声称的显卡型号（例如 NVIDIA、Apple M 系列）只是参数，像素来自软件渲染。
+- 没有语音（`speechSynthesis.getVoices()` 为空），WebGPU 有接口但拿不到显卡，存储配额是固定值。
+- CreepJS 等检测页会给出“像无头浏览器”的分数（实测约 50%）：上述软件渲染、没有语音等特征叠加所致，不是真的无头模式。
+- 不同环境的音频指纹只有很小的噪声差别（种子不同，原始渲染相同）。
+- 镜像升级 fingerprint-chromium 主版本后，UA 版本会跟着变；种子不变，Canvas 等噪声是否保持不变由上游决定，发布说明里会写明。
 
 ### 自检
 
@@ -195,7 +224,12 @@ Camoufox 上游已经移除了按种子固定的 Canvas/音频噪声（`canvas:s
 ```sh
 docker exec -u abc -e HOME=/config fury-web-shop-01-browser \
   /opt/camoufox/bin/python /opt/fury/launch.py --check https://example.com/
+# Chrome 内核的环境
+docker exec -u abc -e HOME=/config fury-web-shop-02-browser \
+  /opt/fury-py/bin/python /opt/fury/launch.py --check https://example.com/
 ```
+
+控制台详情里的“环境自检”会自动选对应内核的命令。
 
 输出包括时区、UTC 偏移、语言、UA、平台、核心数、屏幕、WebGL 厂商与型号、Canvas/WebGL/音频哈希、文字尺寸、实际出口 IP，以及 `env.json` 中的期望值，可以直接对比。
 
@@ -203,7 +237,7 @@ docker exec -u abc -e HOME=/config fury-web-shop-01-browser \
 
 ```
 <数据目录>/web/<名字>/          （Linux 默认 ~/.local/share/fury，目录权限 0700）
-├── env.json        系统、语言、Canvas 模式、上次的出口与时区
+├── env.json        系统、语言、Canvas 模式、上次的出口与时区（内核记在 meta.json）
 ├── meta.json       端口、监听地址、IP 锁、检测记录、启动网址、备注、标签、账号记录（0600）
 ├── upstream        代理 URL（含密码，0600）
 ├── password        网页端密码（0600）
@@ -213,7 +247,7 @@ docker exec -u abc -e HOME=/config fury-web-shop-01-browser \
     ├── fury/identity.json   固定指纹
     ├── fury/fonts.conf
     ├── fury/launch.log
-    └── profile/             Firefox 配置文件（Cookie、登录状态、扩展）
+    └── profile/             浏览器配置文件（Cookie、登录状态、扩展）
 ```
 
 另外 `<数据目录>/web/` 下有控制台的 `proxies.json`（代理池，含代理密码，0600）和 `templates.json`（模板）。
@@ -222,7 +256,7 @@ docker exec -u abc -e HOME=/config fury-web-shop-01-browser \
 
 `meta.json` 里的账号密码和 2FA 密钥用本机系统钥匙串（macOS 钥匙串、Windows 凭据管理器、Linux Secret Service）里的密钥加密，所以**换机器后这些字段读不出来**，需要重新填写；其他内容正常迁移。没有钥匙串的机器（例如无桌面的 Linux 服务器）只能以 0600 权限明文保存，控制台会提示。
 
-浏览器运行时不要复制 `profile/`，Firefox 的数据库文件可能不完整。
+浏览器运行时不要复制 `profile/`，浏览器的数据库文件可能不完整。
 
 ## 故障处理
 
@@ -234,4 +268,3 @@ docker exec -u abc -e HOME=/config fury-web-shop-01-browser \
 ## 后续计划
 
 1. 接入 Fury 团队服务端：环境数据加密上传、锁、权限与审计，替代手工打包。
-2. Chromium 内核：Fury 的 Linux 内核构建恢复后接入，获得按环境固定的 Canvas/WebGL/音频噪声。
