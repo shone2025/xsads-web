@@ -21,7 +21,14 @@ RUN apt-get update \
       python3 python3-venv libgtk-3-0 libdbus-glib-1-2 libasound2 libx11-xcb1 libxtst6 \
  && rm -rf /var/lib/apt/lists/*
 
-RUN python3 -m venv /opt/camoufox \
+# `camoufox fetch` lists releases through the GitHub API, which refuses
+# anonymous calls from busy shared addresses (CI runners) with 403. CI passes
+# its token as a build secret; it never reaches a layer, and a local build
+# without it fetches anonymously as before.
+RUN --mount=type=secret,id=github_token \
+    GITHUB_TOKEN="$(cat /run/secrets/github_token 2>/dev/null || true)" \
+ && export GITHUB_TOKEN \
+ && python3 -m venv /opt/camoufox \
  && /opt/camoufox/bin/pip install --no-cache-dir "camoufox==${CAMOUFOX_PY}" \
  && /opt/camoufox/bin/python -m camoufox fetch \
  && chmod -R a+rwX /opt/fury-cache

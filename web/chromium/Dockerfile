@@ -51,7 +51,11 @@ RUN curl -fsSL -o /tmp/chromium.tar.xz \
 # every face once in a directory per set of OSes using it. launch.py links a
 # drawn machine's faces into its profile and shows the browser only those.
 COPY web/chromium/font-index.py /opt/fury/font-index.py
-RUN python3 -m venv /opt/fury-py \
+# GitHub token as a build secret: web/camoufox/Dockerfile says why.
+RUN --mount=type=secret,id=github_token \
+    GITHUB_TOKEN="$(cat /run/secrets/github_token 2>/dev/null || true)" \
+ && export GITHUB_TOKEN \
+ && python3 -m venv /opt/fury-py \
  && /opt/fury-py/bin/pip install --no-cache-dir "camoufox==${CAMOUFOX_PY}" \
  && /opt/fury-py/bin/python -m camoufox fetch \
  && b="$(ls -d /opt/fury-cache/camoufox/browsers/*/*)" \

@@ -45,6 +45,8 @@ docker build --platform linux/amd64 -f web/chromium/Dockerfile -t fury-web-chrom
 cargo build --release -p fury-agent
 ```
 
+浏览器镜像的 Dockerfile 用了 BuildKit 的 `RUN --mount`：Docker Desktop 和装了 buildx 插件的 Docker Engine 都可以；只有旧的构建器（`docker build` 提示 “legacy builder is deprecated”）不行，装上 `docker-buildx-plugin` 即可。`camoufox fetch` 匿名访问 GitHub API 遇到 403 限流时，可以加 `--secret id=github_token,env=GITHUB_TOKEN` 传一个 GitHub token（不会写进镜像）。
+
 Mac / Windows 员工机器用 Docker Desktop 即可。第一个镜像要在容器里编译 Rust，4 核机器大约 5 分钟；第二个镜像要下载 1.3 GB 的 Camoufox；第三个镜像下载约 140 MB 的 fingerprint-chromium，再装 Camoufox 的字体包（只取字体，不含 Camoufox 浏览器），解压后约 2.5 GB。
 
 ## 使用
