@@ -260,6 +260,10 @@ def browser_args(env: dict, identity: dict) -> list[str]:
         '--start-maximized',
         # Several environments share one Docker allowance.
         '--renderer-process-limit=4',
+        # Unloads background tabs when the machine runs short of memory
+        # (web/chromium/guard): Chrome on Linux does not, and the kernel
+        # kills page processes instead ("Aw, Snap!", error code 9).
+        '--load-extension=/opt/fury/guard',
     ]
     if identity.get('platform_version'):
         args.append(f'--fingerprint-platform-version={identity["platform_version"]}')

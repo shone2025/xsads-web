@@ -84,6 +84,7 @@ RUN run=/etc/s6-overlay/s6-rc.d/init-nginx/run \
  && printf '\nbash /opt/fury/view-auth.sh "${NGINX_CONFIG}"\n' >> "$run"
 
 COPY web/chromium/launch.py /opt/fury/launch.py
+COPY web/chromium/guard /opt/fury/guard
 COPY web/chromium/autostart /defaults/autostart
 
 # What the agent may ask of this image, as for the Camoufox one: `view`,

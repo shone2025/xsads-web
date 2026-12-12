@@ -671,18 +671,19 @@ function renderSetup() {
   box.hidden = false;
 }
 
-// Measured: an environment's desktop and browser hold 0.4 GB with one page
-// in front and 0.7-0.85 GB with several busy pages loaded.
-const ENV_MEM = 0.8 * 1024 ** 3;
+// Measured: a Firefox-engine environment holds 0.7-0.85 GB with several
+// busy pages open, a Chrome-engine one about twice that (web/README.md).
+const ENV_MEM = { camoufox: 0.8, chromium: 1.6 };
 const gb = (bytes) => (bytes / 1024 ** 3).toFixed(1).replace(/\.0$/, '');
-const RAISE_DOCKER = 'Docker 的内存和 CPU 是它自己的份额，不是整台电脑。\nMac：打开 Docker Desktop → Settings → Resources，调大 Memory（和 CPUs），点 Apply & restart。\nWindows：Docker Desktop 默认最多用电脑一半的内存；可在 Settings → Resources 调整，或少开几个环境。\n8 GB 内存的电脑开 6 个环境，建议给 Docker 至少 5 GB。\n后台标签页基本不占 CPU；关掉用不到的标签页还能再省内存。\n监控墙用「截图」模式也能省不少资源。';
+const RAISE_DOCKER = 'Docker 的内存和 CPU 是它自己的份额，不是整台电脑。\nMac：打开 Docker Desktop → Settings → Resources，调大 Memory（和 CPUs），点 Apply & restart。\nWindows：Docker Desktop 默认最多用电脑一半的内存；可在 Settings → Resources 调整，或少开几个环境。\n8 GB 内存的电脑开 6 个 Firefox 内核环境，建议给 Docker 至少 5 GB；Chrome 内核更占内存，同开数量要减半。\n后台标签页基本不占 CPU；Chrome 内核在内存不足时会自动卸载后台标签页（点回去会重新加载），关掉用不到的标签页还能再省。\n监控墙用「截图」模式也能省不少资源。';
 
 /** Why the running environments may not fit in Docker's memory, or ''. */
 function memoryShort() {
   const s = state.system || {};
-  const running = state.envs.filter((e) => e.status === 'running').length;
-  if (!s.docker_mem || !running || running * ENV_MEM <= s.docker_mem * 0.9) return '';
-  return `正在运行 ${running} 个环境，约需 ${gb(running * ENV_MEM)} GB 内存，Docker 只分到 ${gb(s.docker_mem)} GB，画面会卡、连不上。`;
+  const running = state.envs.filter((e) => e.status === 'running');
+  const need = running.reduce((sum, e) => sum + (ENV_MEM[e.engine] || ENV_MEM.camoufox), 0) * 1024 ** 3;
+  if (!s.docker_mem || !running.length || need <= s.docker_mem * 0.9) return '';
+  return `正在运行 ${running.length} 个环境，约需 ${gb(need)} GB 内存，Docker 只分到 ${gb(s.docker_mem)} GB，画面会卡，Chrome 内核的网页会崩。`;
 }
 
 function renderChips() {

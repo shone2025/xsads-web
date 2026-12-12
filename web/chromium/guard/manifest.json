@@ -1,0 +1,8 @@
+{
+  "manifest_version": 3,
+  "name": "Fury memory guard",
+  "version": "1.0",
+  "description": "Unloads background tabs when the machine runs short of memory, as Chrome does by itself on Windows and macOS.",
+  "permissions": ["tabs", "system.memory", "alarms"],
+  "background": { "service_worker": "guard.js" }
+}
